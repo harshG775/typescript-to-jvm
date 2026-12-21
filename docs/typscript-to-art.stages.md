@@ -37,7 +37,7 @@ flowchart TD
 | 1.7 | ClassWriter | `classfile/class-writer.ts` |
 | 2 | D8 | `android/sdk.ts` (`d8`); takes `android.jar` as its library |
 | 3 | Package | `android/build-apk.ts`: `aapt2 link` with a generated manifest, then `jar --update` adds `classes.dex` |
-| 4-5 | zipalign, apksigner | `android/build-apk.ts` (debug keystore, then `apksigner verify`) |
+| 4-5 | zipalign, apksigner | `android/build-apk.ts`: `zipalign` first, then `apksigner sign` with the debug keystore, then `apksigner verify`. Nothing touches the APK after signing, as the [apksigner](https://developer.android.com/tools/apksigner) and [zipalign](https://developer.android.com/tools/zipalign) docs require |
 | 6 | Install | `pnpm install:device` (`adb install`) |
 | 7 | Run | Android, not our code |
 
