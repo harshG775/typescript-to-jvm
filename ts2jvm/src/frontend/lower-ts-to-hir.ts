@@ -38,10 +38,24 @@ interface VarInfo {
 interface FunctionSig {
     params: ValueType[];
     returnType: ValueType;
+    /** Per parameter: its default value (a literal), or undefined when the caller must pass it. Trailing only. */
+    defaults?: (HirExpr | undefined)[];
 }
 
 /** Methods and constructors, user-written or from an existing class, share one shape. */
-type Method = ForeignMethod & { bridges?: string[] };
+type Method = ForeignMethod & { bridges?: string[]; defaults?: (HirExpr | undefined)[] };
+
+/** How many arguments a call must pass: everything before the trailing defaulted parameters. */
+function requiredArgs(m: { params: ValueType[]; defaults?: (HirExpr | undefined)[] }): number {
+    let n = m.params.length;
+    while (n > 0 && m.defaults?.[n - 1] !== undefined) n--;
+    return n;
+}
+
+/** Appends the default values of the parameters a call left out. */
+function withDefaults(m: { params: ValueType[]; defaults?: (HirExpr | undefined)[] }, args: HirExpr[]): HirExpr[] {
+    return [...args, ...m.params.slice(args.length).map((_, i) => m.defaults![args.length + i]!)];
+}
 
 interface ClassSig {
     /** JVM internal name. */
@@ -55,6 +69,19 @@ interface ClassSig {
 }
 
 type Callable = ts.FunctionDeclaration | ts.MethodDeclaration;
+
+/** What `a.b` names: a field or static constant (already lowered), or a Kotlin-style property of an existing class. */
+type Access =
+    | { k: 'hir'; expr: Extract<HirExpr, { k: 'field' | 'static-field' }> }
+    | { k: 'property'; object: HirExpr; cls: string; name: string; getter: Method | undefined; setters: Method[] };
+
+const COMPOUND_OPS = new Map<ts.SyntaxKind, HirBinaryOp>([
+    [ts.SyntaxKind.PlusEqualsToken, '+'],
+    [ts.SyntaxKind.MinusEqualsToken, '-'],
+    [ts.SyntaxKind.AsteriskEqualsToken, '*'],
+    [ts.SyntaxKind.SlashEqualsToken, '/'],
+    [ts.SyntaxKind.PercentEqualsToken, '%'],
+]);
 
 /** Per-function lowering state. */
 interface FnCtx {
@@ -163,7 +190,14 @@ function describe(t: ValueType): string {
 
 function methodOf(name: string, sig: FunctionSig): Method {
     const descriptor = `(${sig.params.map(descriptorOf).join('')})${descriptorOf(sig.returnType)}`;
-    return { name, params: sig.params, returnType: sig.returnType, isStatic: false, descriptor };
+    return {
+        name,
+        params: sig.params,
+        returnType: sig.returnType,
+        isStatic: false,
+        descriptor,
+        ...(sig.defaults?.some((d) => d) ? { defaults: sig.defaults } : {}),
+    };
 }
 
 const IMPLICIT_CTOR: Method = { name: '<init>', params: [], returnType: VOID, isStatic: false, descriptor: '()V' };
@@ -291,13 +325,54 @@ class Lowerer {
     private validateParams(params: ts.NodeArray<ts.ParameterDeclaration>): void {
         for (const p of params) {
             if (p.modifiers?.length) errorAtNode(p, 'parameter properties are not supported');
-            if (!ts.isIdentifier(p.name) || p.questionToken || p.dotDotDotToken || p.initializer) {
-                errorAtNode(
-                    p,
-                    'unsupported parameter (destructuring, optional, rest and default values are not supported)',
-                );
+            if (!ts.isIdentifier(p.name) || p.questionToken || p.dotDotDotToken) {
+                errorAtNode(p, 'unsupported parameter (destructuring, optional and rest parameters are not supported)');
             }
         }
+        // A default only makes sense on trailing parameters: the caller leaves out a suffix.
+        let seenDefault = false;
+        for (const p of params) {
+            if (p.initializer) seenDefault = true;
+            else if (seenDefault) errorAtNode(p, "a parameter without a default can't follow one with a default");
+        }
+    }
+
+    /**
+     * The default values of a parameter list. A default must be a literal (a number, string, boolean or null):
+     * it is filled in at each call site, where the callee's other parameters and `this` don't exist.
+     */
+    private defaultsOf(params: ts.NodeArray<ts.ParameterDeclaration>, types: ValueType[]): (HirExpr | undefined)[] {
+        return params.map((p, i) => {
+            const init = p.initializer;
+            if (!init) return undefined;
+            let value: HirExpr;
+            if (ts.isNumericLiteral(init)) {
+                value = { k: 'num', value: Number(init.text) };
+            } else if (
+                ts.isPrefixUnaryExpression(init) &&
+                init.operator === ts.SyntaxKind.MinusToken &&
+                ts.isNumericLiteral(init.operand)
+            ) {
+                value = { k: 'num', value: -Number(init.operand.text) };
+            } else if (ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init)) {
+                value = { k: 'str', value: init.text };
+            } else if (init.kind === ts.SyntaxKind.TrueKeyword) {
+                value = { k: 'bool', value: true };
+            } else if (init.kind === ts.SyntaxKind.FalseKeyword) {
+                value = { k: 'bool', value: false };
+            } else if (init.kind === ts.SyntaxKind.NullKeyword) {
+                value = { k: 'null' };
+            } else {
+                return errorAtNode(init, 'a default value must be a literal (number, string, boolean or null)');
+            }
+            if (!this.assignable(typeOf(value), types[i]!)) {
+                errorAtNode(
+                    init,
+                    `default value of type ${describe(typeOf(value))} doesn't fit ${describe(types[i]!)}`,
+                );
+            }
+            return value;
+        });
     }
 
     private validateCallable(node: Callable): void {
@@ -320,11 +395,16 @@ class Lowerer {
 
     private signatureOf(node: Callable): FunctionSig {
         const params = node.parameters.map((p) => this.paramType(p));
+        const defaults = this.defaultsOf(node.parameters, params);
         const declared = node.type && this.typeFromNode(node.type);
-        if (declared) return { params, returnType: declared };
+        if (declared) return { params, returnType: declared, defaults };
         const sig = this.checker.getSignatureFromDeclaration(node);
         if (!sig) errorAtNode(node, 'cannot resolve function signature');
-        return { params, returnType: this.mapType(this.checker.getReturnTypeOfSignature(sig), node, 'return') };
+        return {
+            params,
+            returnType: this.mapType(this.checker.getReturnTypeOfSignature(sig), node, 'return'),
+            defaults,
+        };
     }
 
     private declareClass(node: ts.ClassDeclaration): void {
@@ -360,7 +440,11 @@ class Lowerer {
                 if (!member.body) errorAtNode(member, 'constructor must have a body');
                 this.validateParams(member.parameters);
                 const params = member.parameters.map((p) => this.paramType(p));
-                sig.ctor = methodOf('<init>', { params, returnType: VOID });
+                sig.ctor = methodOf('<init>', {
+                    params,
+                    returnType: VOID,
+                    defaults: this.defaultsOf(member.parameters, params),
+                });
             } else {
                 errorAtNode(member, `unsupported class member (${ts.SyntaxKind[member.kind]})`);
             }
@@ -649,7 +733,7 @@ class Lowerer {
         let best: Method | undefined;
         let bestCost = Infinity;
         for (const m of candidates) {
-            if (m.params.length !== args.length) continue;
+            if (args.length < requiredArgs(m) || args.length > m.params.length) continue;
             const jvm = parseMethodDescriptor(m.descriptor).params;
             let total: number | undefined = 0;
             for (let i = 0; i < args.length && total !== undefined; i++) {
@@ -673,7 +757,7 @@ class Lowerer {
     ): { method: Method; args: HirExpr[] } {
         if (candidates.length === 1) {
             const only = candidates[0]!;
-            return { method: only, args: this.lowerArgs(argNodes, node, label, only.params) };
+            return { method: only, args: this.lowerArgs(argNodes, node, label, only.params, only) };
         }
         const args = argNodes.map((a) => this.lowerExpr(a));
         const method = this.pick(candidates, args);
@@ -685,7 +769,7 @@ class Lowerer {
                     (candidates.length ? `; expected ${candidates.map(shape).join(' or ')}` : ''),
             );
         }
-        return { method, args };
+        return { method, args: withDefaults(method, args) };
     }
 
     // ---- scopes and slots --------------------------------------------------
@@ -730,7 +814,8 @@ class Lowerer {
             return this.withScope(() => ({ k: 'block', stmts: node.statements.map((s) => this.lowerStmt(s)) }));
         }
         if (ts.isVariableStatement(node)) return this.lowerVariableStatement(node);
-        if (ts.isExpressionStatement(node)) return { k: 'expr', expr: this.lowerExpr(node.expression) };
+        if (ts.isExpressionStatement(node)) return { k: 'expr', expr: this.lowerDiscarded(node.expression) };
+        if (ts.isForStatement(node)) return this.lowerFor(node);
         if (ts.isIfStatement(node)) {
             return {
                 k: 'if',
@@ -769,7 +854,10 @@ class Lowerer {
         if (!(list.flags & ts.NodeFlags.BlockScoped)) errorAtNode(node, "'var' is not supported; use let or const");
         if (list.declarations.length !== 1)
             errorAtNode(node, 'only one declarator per let/const statement is supported');
-        const decl = list.declarations[0]!;
+        return this.lowerDeclarator(list.declarations[0]!);
+    }
+
+    private lowerDeclarator(decl: ts.VariableDeclaration): HirStmt {
         if (!ts.isIdentifier(decl.name)) errorAtNode(decl.name, 'destructuring is not supported');
         if (!decl.initializer && !decl.type) errorAtNode(decl, 'variable needs an initializer or a type annotation');
 
@@ -789,6 +877,31 @@ class Lowerer {
         }
         const slot = this.declareLocal(decl.name.text, type, decl.name);
         return { k: 'var-decl', name: decl.name.text, slot, type, init };
+    }
+
+    /**
+     * `for (init; cond; step) body` becomes `{ init; while (cond) { body; step } }`. There is no `continue` yet,
+     * so the step can safely sit at the end of the body.
+     */
+    private lowerFor(node: ts.ForStatement): HirStmt {
+        return this.withScope(() => {
+            const stmts: HirStmt[] = [];
+            const init = node.initializer;
+            if (init && ts.isVariableDeclarationList(init)) {
+                if (!(init.flags & ts.NodeFlags.BlockScoped))
+                    errorAtNode(init, "'var' is not supported; use let or const");
+                for (const decl of init.declarations) stmts.push(this.lowerDeclarator(decl));
+            } else if (init) {
+                stmts.push({ k: 'expr', expr: this.lowerDiscarded(init) });
+            }
+            const cond: HirExpr = node.condition ? this.lowerCondition(node.condition) : { k: 'bool', value: true };
+            const body = this.lowerStmt(node.statement);
+            const step: HirStmt[] = node.incrementor
+                ? [{ k: 'expr', expr: this.lowerDiscarded(node.incrementor) }]
+                : [];
+            stmts.push({ k: 'while', cond, body: { k: 'block', stmts: [body, ...step] } });
+            return { k: 'block', stmts };
+        });
     }
 
     private lowerReturn(node: ts.ReturnStatement): HirStmt {
@@ -833,7 +946,14 @@ class Lowerer {
     private lowerExpr(node: ts.Expression): HirExpr {
         if (ts.isParenthesizedExpression(node)) return this.lowerExpr(node.expression);
         if (ts.isNumericLiteral(node)) return { k: 'num', value: Number(node.text) };
-        if (ts.isStringLiteral(node)) return { k: 'str', value: node.text };
+        if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return { k: 'str', value: node.text };
+        if (ts.isTemplateExpression(node)) return this.lowerTemplate(node);
+        if (ts.isPostfixUnaryExpression(node)) {
+            const inc = node.operator === ts.SyntaxKind.PlusPlusToken;
+            if (!inc && node.operator !== ts.SyntaxKind.MinusMinusToken)
+                return errorAtNode(node, 'unsupported operator');
+            return this.lowerIncDec(node.operand, inc, false, node);
+        }
         if (node.kind === ts.SyntaxKind.TrueKeyword) return { k: 'bool', value: true };
         if (node.kind === ts.SyntaxKind.FalseKeyword) return { k: 'bool', value: false };
         if (node.kind === ts.SyntaxKind.NullKeyword) return { k: 'null' };
@@ -859,7 +979,17 @@ class Lowerer {
         return { k: 'this', type: { kind: 'object', className: cls } };
     }
 
-    private lowerFieldAccess(node: ts.PropertyAccessExpression): Extract<HirExpr, { k: 'field' | 'static-field' }> {
+    /**
+     * `a.b` as a value: a field, a static constant, or a Kotlin-style property (`tv.text` calls `getText()`).
+     */
+    private lowerFieldAccess(node: ts.PropertyAccessExpression): HirExpr {
+        const access = this.resolveAccess(node);
+        if (access.k === 'hir') return access.expr;
+        if (!access.getter) return errorAtNode(node.name, `property '${access.name}' is write-only`);
+        return this.callMethod(access.object, access.cls, access.getter, []);
+    }
+
+    private resolveAccess(node: ts.PropertyAccessExpression): Access {
         if (node.questionDotToken) errorAtNode(node, 'optional chaining is not supported');
         if (!ts.isIdentifier(node.name)) errorAtNode(node.name, 'private names are not supported');
         const target = node.expression;
@@ -868,13 +998,20 @@ class Lowerer {
                 errorAtNode(node, `static members of '${target.text}' are not supported`);
             }
             const internal = this.foreign.get(target.text);
-            if (internal) return this.lowerStaticField(node.name, `${target.text}.${node.name.text}`, internal);
+            if (internal) {
+                return {
+                    k: 'hir',
+                    expr: this.lowerStaticField(node.name, `${target.text}.${node.name.text}`, internal),
+                };
+            }
         }
         const object = this.lowerExpr(target);
         const t = typeOf(object);
         if (t.kind !== 'object') return errorAtNode(target, `'${describe(t)}' has no fields or methods`);
         const found = this.findField(t.className, node.name.text);
         if (!found) {
+            const prop = this.propertyOf(t.className, node.name.text);
+            if (prop) return { k: 'property', object, cls: t.className, name: node.name.text, ...prop };
             const hint = this.methodsNamed(t.className, node.name.text).length ? ' (methods can only be called)' : '';
             errorAtNode(node.name, `'${t.className}' has no field '${node.name.text}'${hint}`);
         }
@@ -885,12 +1022,51 @@ class Lowerer {
             );
         }
         return {
-            k: 'field',
+            k: 'hir',
+            expr: {
+                k: 'field',
+                object,
+                owner: t.className,
+                name: node.name.text,
+                type: found.type,
+                ...(found.descriptor ? { descriptor: found.descriptor } : {}),
+            },
+        };
+    }
+
+    /**
+     * Kotlin-style synthetic property: \`name\` is read by \`getName()\` (or \`isName()\` for a boolean property
+     * called \`isName\`) and written by \`setName(value)\`. A real field always wins over a property.
+     */
+    private propertyOf(cls: string, name: string): { getter: Method | undefined; setters: Method[] } | undefined {
+        const suffixes = [...new Set([name[0]!.toUpperCase() + name.slice(1), name.toUpperCase()])];
+        const named = (n: string): Method[] => this.methodsNamed(cls, n).filter((m) => !m.isStatic);
+        let getter: Method | undefined;
+        for (const s of suffixes) {
+            getter ??= named(`get${s}`).find((m) => m.params.length === 0 && m.returnType.kind !== 'void');
+        }
+        const setterSuffixes = [...suffixes];
+        if (/^is[A-Z]/.test(name)) {
+            getter ??= named(name).find((m) => m.params.length === 0 && m.returnType.kind === 'boolean');
+            setterSuffixes.push(name.slice(2));
+        }
+        const setters = setterSuffixes.flatMap((s) =>
+            named(`set${s}`).filter((m) => m.params.length === 1 && m.returnType.kind === 'void'),
+        );
+        return getter || setters.length > 0 ? { getter, setters } : undefined;
+    }
+
+    /** An instance method call whose overload is already chosen. */
+    private callMethod(object: HirExpr, cls: string, method: Method, args: HirExpr[]): HirExpr {
+        return {
+            k: 'call-method',
             object,
-            owner: t.className,
-            name: node.name.text,
-            type: found.type,
-            ...(found.descriptor ? { descriptor: found.descriptor } : {}),
+            owner: cls,
+            name: method.name,
+            descriptor: method.descriptor,
+            args,
+            resultType: method.returnType,
+            ...(this.resolver.lookup(cls)?.isInterface ? { iface: true as const } : {}),
         };
     }
 
@@ -936,6 +1112,9 @@ class Lowerer {
     }
 
     private lowerPrefixUnary(node: ts.PrefixUnaryExpression): HirExpr {
+        if (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) {
+            return this.lowerIncDec(node.operand, node.operator === ts.SyntaxKind.PlusPlusToken, true, node);
+        }
         const operand = this.lowerExpr(node.operand);
         const t = typeOf(operand);
         if (node.operator === ts.SyntaxKind.MinusToken) {
@@ -961,19 +1140,21 @@ class Lowerer {
     private lowerBinary(node: ts.BinaryExpression): HirExpr {
         const kind = node.operatorToken.kind;
         if (kind === ts.SyntaxKind.EqualsToken) return this.lowerAssign(node);
+        const compound = COMPOUND_OPS.get(kind);
+        if (compound) return this.lowerCompound(node, compound);
 
         const op = BINARY_OPS.get(kind);
         if (!op) {
             return errorAtNode(node.operatorToken, `unsupported operator '${node.operatorToken.getText()}'`);
         }
-        const left = this.lowerExpr(node.left);
-        const right = this.lowerExpr(node.right);
+        return this.binaryOf(op, this.lowerExpr(node.left), this.lowerExpr(node.right), node.operatorToken);
+    }
+
+    /** Type-checks `left op right` and builds the node. `at` is where errors point (and names the operator). */
+    private binaryOf(op: HirBinaryOp, left: HirExpr, right: HirExpr, at: ts.Node): HirExpr {
         const [lt, rt] = [typeOf(left), typeOf(right)];
         const bad = (): never =>
-            errorAtNode(
-                node.operatorToken,
-                `operator '${node.operatorToken.getText()}' can't be applied to ${describe(lt)} and ${describe(rt)}`,
-            );
+            errorAtNode(at, `operator '${at.getText()}' can't be applied to ${describe(lt)} and ${describe(rt)}`);
 
         switch (op) {
             case '+':
@@ -1010,36 +1191,107 @@ class Lowerer {
     }
 
     private lowerAssign(node: ts.BinaryExpression): HirExpr {
-        if (ts.isPropertyAccessExpression(node.left)) {
-            const target = this.lowerFieldAccess(node.left);
-            if (target.k === 'static-field') {
-                return errorAtNode(
-                    node.left,
-                    `assigning to the static field '${node.left.getText()}' is not supported`,
-                );
+        return this.assignTo(node.left, this.lowerExpr(node.right), node.right);
+    }
+
+    /** Assigns an already lowered value to a variable, a field, or a Kotlin-style property (a setter call). */
+    private assignTo(target: ts.Expression, rhs: HirExpr, rhsNode: ts.Node): HirExpr {
+        if (ts.isPropertyAccessExpression(target)) {
+            const access = this.resolveAccess(target);
+            if (access.k === 'property') {
+                const setter = this.pick(access.setters, [rhs]);
+                if (!setter) {
+                    const expects = access.setters.map((m) => describe(m.params[0]!)).join(' or ');
+                    errorAtNode(
+                        rhsNode,
+                        access.setters.length
+                            ? `cannot assign ${describe(typeOf(rhs))} to property '${access.name}' (expects ${expects})`
+                            : `property '${access.name}' is read-only`,
+                    );
+                }
+                // A setter returns nothing, so `a.p = v` is a statement, not a value.
+                return this.callMethod(access.object, access.cls, setter, [rhs]);
             }
-            const rhs = this.lowerExpr(node.right);
-            if (!this.assignable(typeOf(rhs), target.type)) {
-                errorAtNode(node.right, `cannot assign ${describe(typeOf(rhs))} to ${describe(target.type)}`);
+            const field = access.expr;
+            if (field.k === 'static-field') {
+                return errorAtNode(target, `assigning to the static field '${target.getText()}' is not supported`);
+            }
+            if (!this.assignable(typeOf(rhs), field.type)) {
+                errorAtNode(rhsNode, `cannot assign ${describe(typeOf(rhs))} to ${describe(field.type)}`);
             }
             return {
                 k: 'set-field',
-                object: target.object,
-                owner: target.owner,
-                name: target.name,
-                type: target.type,
+                object: field.object,
+                owner: field.owner,
+                name: field.name,
+                type: field.type,
                 rhs,
-                ...(target.descriptor ? { descriptor: target.descriptor } : {}),
+                ...(field.descriptor ? { descriptor: field.descriptor } : {}),
             };
         }
-        if (!ts.isIdentifier(node.left)) return errorAtNode(node.left, 'can only assign to a variable or a field');
-        const v = this.lookup(node.left.text);
-        if (!v) return errorAtNode(node.left, `unknown identifier '${node.left.text}'`);
-        const rhs = this.lowerExpr(node.right);
+        if (!ts.isIdentifier(target)) return errorAtNode(target, 'can only assign to a variable or a field');
+        const v = this.lookup(target.text);
+        if (!v) return errorAtNode(target, `unknown identifier '${target.text}'`);
         if (!this.assignable(typeOf(rhs), v.type)) {
-            errorAtNode(node.right, `cannot assign ${describe(typeOf(rhs))} to ${describe(v.type)}`);
+            errorAtNode(rhsNode, `cannot assign ${describe(typeOf(rhs))} to ${describe(v.type)}`);
         }
         return { k: 'assign', slot: v.slot, type: v.type, rhs };
+    }
+
+    /** `a += b` is `a = a + b`, so `a` is evaluated twice: it has to be free of side effects. */
+    private requirePure(node: ts.Expression): void {
+        const pure = (e: ts.Expression): boolean =>
+            ts.isIdentifier(e) ||
+            e.kind === ts.SyntaxKind.ThisKeyword ||
+            (ts.isParenthesizedExpression(e) && pure(e.expression)) ||
+            (ts.isPropertyAccessExpression(e) && pure(e.expression));
+        if (!pure(node)) {
+            errorAtNode(node, 'the target of a compound assignment or ++/-- must be a variable or a field of one');
+        }
+    }
+
+    private lowerCompound(node: ts.BinaryExpression, op: HirBinaryOp): HirExpr {
+        this.requirePure(node.left);
+        const value = this.binaryOf(op, this.lowerExpr(node.left), this.lowerExpr(node.right), node.operatorToken);
+        return this.assignTo(node.left, value, node.right);
+    }
+
+    /** `++x`, `x--`, ... The value of the postfix form is the old one: `(x = x + 1) - 1`. */
+    private lowerIncDec(operand: ts.Expression, increment: boolean, prefix: boolean, node: ts.Node): HirExpr {
+        this.requirePure(operand);
+        const current = this.lowerExpr(operand);
+        if (typeOf(current).kind !== 'f64') {
+            errorAtNode(node, `'++' and '--' need a number, got ${describe(typeOf(current))}`);
+        }
+        const one: HirExpr = { k: 'num', value: 1 };
+        const step = this.binaryOf(increment ? '+' : '-', current, one, node);
+        const assigned = this.assignTo(operand, step, operand);
+        return prefix ? assigned : this.binaryOf(increment ? '-' : '+', assigned, one, node);
+    }
+
+    /** An expression whose value is thrown away: `i++` doesn't need to produce the old value. */
+    private lowerDiscarded(node: ts.Expression): HirExpr {
+        if (
+            ts.isPostfixUnaryExpression(node) &&
+            (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
+        ) {
+            return this.lowerIncDec(node.operand, node.operator === ts.SyntaxKind.PlusPlusToken, true, node);
+        }
+        return this.lowerExpr(node);
+    }
+
+    /** A template string: a chain of string concatenations. */
+    private lowerTemplate(node: ts.TemplateExpression): HirExpr {
+        let acc: HirExpr | null = node.head.text ? { k: 'str', value: node.head.text } : null;
+        for (const span of node.templateSpans) {
+            const e = this.lowerExpr(span.expression);
+            if (typeOf(e).kind === 'void') errorAtNode(span.expression, 'a template placeholder must produce a value');
+            // The chain has to start as a string, so `${1}${2}` is "12" and not 3.
+            const first: HirExpr = acc ?? { k: 'str', value: '' };
+            acc = this.binaryOf('+', first, e, span);
+            if (span.literal.text) acc = this.binaryOf('+', acc, { k: 'str', value: span.literal.text }, span);
+        }
+        return acc!;
     }
 
     // ---- calls -------------------------------------------------------------
@@ -1070,7 +1322,7 @@ class Lowerer {
         if (this.lookup(name)) errorAtNode(callee, `'${name}' is a variable, not a function`);
         const sig = this.functions.get(name);
         if (!sig) return errorAtNode(callee, `unknown function '${name}'`);
-        const args = this.lowerArgs(node.arguments, node, name, sig.params);
+        const args = this.lowerArgs(node.arguments, node, name, sig.params, sig);
         return { k: 'call', calleeName: name, args, resultType: sig.returnType };
     }
 
@@ -1138,11 +1390,14 @@ class Lowerer {
         node: ts.Node,
         label: string,
         params: ValueType[],
+        defaults?: { params: ValueType[]; defaults?: (HirExpr | undefined)[] },
     ): HirExpr[] {
-        if (argNodes.length !== params.length) {
-            errorAtNode(node, `'${label}' expects ${params.length} arguments, got ${argNodes.length}`);
+        const required = defaults ? requiredArgs(defaults) : params.length;
+        if (argNodes.length < required || argNodes.length > params.length) {
+            const expected = required === params.length ? `${params.length}` : `${required} to ${params.length}`;
+            errorAtNode(node, `'${label}' expects ${expected} arguments, got ${argNodes.length}`);
         }
-        return argNodes.map((a, i) => {
+        const lowered = argNodes.map((a, i) => {
             const arg = this.lowerExpr(a);
             if (!this.assignable(typeOf(arg), params[i]!)) {
                 errorAtNode(
@@ -1152,6 +1407,7 @@ class Lowerer {
             }
             return arg;
         });
+        return defaults ? withDefaults(defaults, lowered) : lowered;
     }
 }
 

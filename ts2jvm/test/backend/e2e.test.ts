@@ -262,6 +262,70 @@ describe('fields of existing Java classes', () => {
     });
 });
 
+describe('everyday syntax', () => {
+    it('template strings, compound assignment, ++/--, for loops, default parameters, properties', () => {
+        const ts = `
+            import { Thread } from 'java.lang';
+            function tpl(a: number, s: string): string { return \`\${a} of \${s}!\`; }
+            function tplDigits(): string { return \`\${1}\${2}\`; }
+            function tplOnly(n: number): string { return \`\${n}\`; }
+            function sum(n: number): number { let s = 0; for (let i = 1; i <= n; i++) { s += i; } return s; }
+            function grid(): number { let c = 0; for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) c += 1; return c; }
+            function post(): number { let i = 5; const a = i++; const b = i--; return a * 100 + b * 10 + i; }
+            function pre(): number { let i = 5; const a = ++i; const b = --i; return a * 100 + b * 10 + i; }
+            function str(): string { let s = 'a'; s += 'b'; s += 1; return s; }
+            function forever(): number { let n = 0; for (;;) { n++; if (n > 4) { return n; } } }
+            function ops(): number { let x = 3; x *= 4; x -= 2; x /= 5; x %= 1.5; return x; }
+            function pad(s: string, width: number = 5, fill: string = '*'): string { return s + width + fill; }
+            function defaults(): string { return pad('a') + pad('b', 2) + pad('c', 3, '-'); }
+            class Box {
+                n: number = 0;
+                constructor(start: number = 10) { this.n = start; }
+                add(by: number = 1): number { this.n += by; return this.n; }
+            }
+            function boxes(): number { const b = new Box(); b.add(); b.add(5); return b.n; }
+            function props(): string {
+                const t = new Thread();
+                t.name = 'worker';
+                t.priority = 7;
+                t.isDaemon = true;
+                t.priority += 1;
+                return \`\${t.name}:\${t.priority}:\${t.isDaemon}\`;
+            }
+        `;
+        const java = `
+            System.out.println(Main.tpl(3, "x"));
+            System.out.println(Main.tplDigits());
+            System.out.println(Main.tplOnly(7));
+            System.out.println(Main.sum(100));
+            System.out.println(Main.grid());
+            System.out.println(Main.post());
+            System.out.println(Main.pre());
+            System.out.println(Main.str());
+            System.out.println(Main.forever());
+            System.out.println(Main.ops());
+            System.out.println(Main.defaults());
+            System.out.println(Main.boxes());
+            System.out.println(Main.props());
+        `;
+        expect(run(ts, java)).toEqual([
+            '3 of x!',
+            '12',
+            '7',
+            '5050.0',
+            '12.0',
+            '565.0',
+            '655.0',
+            'ab1',
+            '5.0',
+            '0.5',
+            'a5*b2*c3-',
+            '16.0',
+            'worker:8:true',
+        ]);
+    });
+});
+
 describe('overriding Java methods that take or return int/long', () => {
     it('a bridge with the Java signature calls the TS method, converting both ways', () => {
         const ts = `

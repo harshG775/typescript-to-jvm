@@ -36,7 +36,7 @@ pnpm typecheck        # typecheck your app (src/)
 pnpm build            # src/main.ts -> build/classes/Main.class
 pnpm apk              # src/main.ts -> build/app.apk (needs ANDROID_HOME)
 pnpm install:device   # same, then adb install
-pnpm test:compiler    # compiler tests (85)
+pnpm test:compiler    # compiler tests (94)
 pnpm lint             # oxlint (config: .oxlintrc.json); lint:fix applies safe fixes
 pnpm format           # oxfmt (config: .oxfmtrc.json); format:check only verifies
 pnpm check            # lint + format:check + both typechecks
@@ -109,7 +109,9 @@ The CLI is a `.ts` file run directly by Node. That works here because the worksp
 - [x] `int`/`float`/`long`: `number` is converted (d2i, d2f, ...) at each Java call; Java results are converted back to `number`. No TS-level int type
 - [x] Static fields and constants (`View.VISIBLE`) and instance fields on Java classes, read and write; `int`/`long`/`float` fields convert like call parameters. Assigning a static field is an error; static members of user classes are not supported yet
 - [x] Overriding Java methods that take int/float/long parameters (`onKeyDown(int, KeyEvent)`): declare them with `number`; the compiler adds a bridge method with the Java signature
-- [ ] Interfaces (`implements`), listeners, arrays, `for`/`switch`
+- [x] Template strings, `+=` `-=` `*=` `/=` `%=`, `++`/`--`, `for (init; cond; step)` loops, default parameters (literal defaults, filled in at the call site)
+- [x] Kotlin-style properties on existing classes: `tv.text = 'x'` calls `setText`, `view.visibility` calls `getVisibility()`, `t.isDaemon` maps to `isDaemon()`/`setDaemon`. A property with only a setter is write-only
+- [ ] Interfaces (`implements`), listeners, arrays, `switch`, `break`/`continue`
 - [ ] Generics, closures, async
 
 ### Phase 7: Tooling

@@ -17,20 +17,16 @@ function fib(n: number): number {
 
 function countPrimes(limit: number): number {
     let count = 0;
-    let n = 2;
-    while (n < limit) {
+    for (let n = 2; n < limit; n++) {
         let isPrime = true;
-        let d = 2;
-        while (d * d <= n) {
+        for (let d = 2; d * d <= n; d++) {
             if (n % d == 0) {
                 isPrime = false;
             }
-            d = d + 1;
         }
         if (isPrime) {
-            count = count + 1;
+            count++;
         }
-        n = n + 1;
     }
     return count;
 }
@@ -105,11 +101,11 @@ class TodoItem {
 
 // ---- UI helpers: real Android views, called directly -----------------------------------------
 
-function addText(ctx: Context, parent: LinearLayout, text: string, size: number, color: string): void {
+function addText(ctx: Context, parent: LinearLayout, text: string, size: number = 16, color: string = '#212121'): void {
     const view = new TextView(ctx);
-    view.setText(text);
-    view.setTextSize(size);
-    view.setTextColor(Color.parseColor(color));
+    view.text = text;
+    view.textSize = size;
+    view.textColor = Color.parseColor(color);
     view.setPadding(0, 10, 0, 10);
     parent.addView(view);
 }
@@ -135,21 +131,22 @@ class MainActivity extends Activity {
         const root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(48, 80, 48, 80);
-        root.setBackgroundColor(Color.parseColor('#F5F7FA'));
+        root.backgroundColor = Color.parseColor('#F5F7FA');
+        this.title = 'ts2jvm demo';
 
         addText(this, root, 'TypeScript to JVM to Android', 26, '#0D47A1');
         addText(this, root, 'Compiled to bytecode. No JS engine, no bridge.', 14, '#546E7A');
-        addText(this, root, 'Opened ' + opens + ' times (saved in SharedPreferences)', 14, '#2E7D32');
+        addText(this, root, `Opened ${opens} times (saved in SharedPreferences)`, 14, '#2E7D32');
 
         addText(this, root, 'Computed by compiled TypeScript', 20, '#0D47A1');
-        addText(this, root, 'fib(25) = ' + fib(25), 16, '#212121');
-        addText(this, root, 'primes below 200: ' + countPrimes(200), 16, '#212121');
-        addText(this, root, 'parse "42": ' + safeParse('42'), 16, '#212121');
-        addText(this, root, 'parse "abc": ' + safeParse('abc'), 16, '#212121');
+        addText(this, root, `fib(25) = ${fib(25)}`);
+        addText(this, root, `primes below 200: ${countPrimes(200)}`);
+        addText(this, root, `parse "42": ${safeParse('42')}`);
+        addText(this, root, `parse "abc": ${safeParse('abc')}`);
 
         addText(this, root, 'Classes and inheritance', 20, '#0D47A1');
-        addText(this, root, new Circle(5).describe(), 16, '#212121');
-        addText(this, root, new Rect(3, 4.5).describe(), 16, '#212121');
+        addText(this, root, new Circle(5).describe());
+        addText(this, root, new Rect(3, 4.5).describe());
 
         addText(this, root, 'Todos (from a TodoItem class)', 20, '#0D47A1');
         addTodo(this, root, new TodoItem('Write the compiler', true));
@@ -161,12 +158,12 @@ class MainActivity extends Activity {
         scroll.addView(root);
         this.setContentView(scroll);
 
-        Log.d('ts2jvm', 'demo screen built, opened ' + opens + ' times');
+        Log.d('ts2jvm', `demo screen built, opened ${opens} times`);
     }
 
     // Overrides Activity.onKeyDown(int, KeyEvent): the compiler adds a bridge with the Java signature.
     onKeyDown(keyCode: number, event: KeyEvent): boolean {
-        Log.d('ts2jvm', 'key ' + keyCode);
+        Log.d('ts2jvm', `key ${keyCode}`);
         return super.onKeyDown(keyCode, event);
     }
 }

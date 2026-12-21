@@ -210,9 +210,9 @@ describe('HIR front end: extra checks', () => {
     });
 
     it('rejects unsupported statements and operators with a source position', () => {
-        expect(() => compile('function f():void{ for (;;) {} }')).toThrow(/test\.ts:1:/);
+        expect(() => compile('function f(x:number):void{ switch (x) {} }')).toThrow(/test.ts:1:/);
         expect(() => compile('function f(x:number):number{ return x ** 2; }')).toThrow(/unsupported operator/);
-        expect(() => compile('function f(x:number):void{ x += 1; }')).toThrow(/unsupported operator/);
+        expect(() => compile('function f(x:number):void{ x <<= 1; }')).toThrow(/unsupported operator/);
     });
 
     it('only allows throwing strings or caught errors', () => {
@@ -460,5 +460,109 @@ describe('HIR front end: overriding methods with Java int/float/long parameters'
     it('needs no bridge when the descriptor already matches', () => {
         const { classes } = compile(`${IMPORTS} class S extends Activity { onCreate(b: Bundle | null): void {} }`);
         expect(classes[0]!.methods.map((m) => m.bridges)).toEqual([undefined]);
+    });
+});
+
+describe('HIR front end: everyday syntax', () => {
+    it('lowers template strings to a string concatenation that starts as a string', () => {
+        const fn = only('function f(a:number):string{ return `${a}${a}!`; }');
+        expect(stmts(fn)).toMatchObject([
+            {
+                k: 'return',
+                expr: {
+                    k: 'binary',
+                    op: '+',
+                    resultType: STRING,
+                    left: { k: 'binary', left: { k: 'binary', left: { k: 'str', value: '' } } },
+                    right: { k: 'str', value: '!' },
+                },
+            },
+        ]);
+    });
+
+    it('lowers compound assignment and ++/-- to plain assignments', () => {
+        const fn = only('function f(x:number):void{ x += 2; x++; --x; }');
+        const assign = { k: 'expr', expr: { k: 'assign', slot: 0, type: F64 } };
+        expect(stmts(fn)).toMatchObject([assign, assign, assign]);
+        // as a statement, `x++` needs no "old value"
+        expect((stmts(fn)[1] as { expr: { rhs: { op: string } } }).expr.rhs.op).toBe('+');
+    });
+
+    it('turns for into a block with a while loop', () => {
+        const fn = only('function f():number{ let s = 0; for (let i = 0; i < 3; i++) { s += i; } return s; }');
+        const loop = stmts(fn)[1]!;
+        expect(loop).toMatchObject({
+            k: 'block',
+            stmts: [
+                { k: 'var-decl', name: 'i' },
+                { k: 'while', body: { k: 'block', stmts: [{ k: 'block' }, { k: 'expr', expr: { k: 'assign' } }] } },
+            ],
+        });
+    });
+
+    it('fills in default arguments at the call site', () => {
+        const { functions } = compile(
+            'function pad(s:string, n:number = 5):string{ return s; } function f():string{ return pad("a"); }',
+        );
+        expect(stmts(functions[1]!)).toMatchObject([
+            {
+                k: 'return',
+                expr: {
+                    k: 'call',
+                    args: [
+                        { k: 'str', value: 'a' },
+                        { k: 'num', value: 5 },
+                    ],
+                },
+            },
+        ]);
+    });
+
+    it('rejects bad defaults, wrong argument counts, and non-pure compound targets', () => {
+        expect(() => compile('function f(a:number = 1+1):void{}')).toThrow(/must be a literal/);
+        expect(() => compile('function f(a:number = 1, b:number):void{}')).toThrow(/without a default can't follow/);
+        expect(() => compile('function f(a:number, b:number = 1):void{} function g():void{ f(); }')).toThrow(
+            /expects 1 to 2 arguments, got 0/,
+        );
+        expect(() => compile('function f(a:number, b:number = 1):void{} function g():void{ f(1,2,3); }')).toThrow(
+            /expects 1 to 2 arguments, got 3/,
+        );
+        expect(() =>
+            compile('class A { n: number = 0 } function h(): A { return new A(); } function g():void{ h().n += 1; }'),
+        ).toThrow(/must be a variable or a field/);
+        expect(() => compile('function f(s:string):void{ s++; }')).toThrow(/need a number/);
+    });
+});
+
+describe('HIR front end: Kotlin-style properties', () => {
+    const T = "import { Thread } from 'java.lang';";
+
+    it('reads through the getter and writes through the setter', () => {
+        const fn = compile(`${T} function f(t: Thread): number { t.priority = 3; return t.priority; }`).functions[0]!;
+        expect(stmts(fn)).toMatchObject([
+            {
+                k: 'expr',
+                expr: { k: 'call-method', name: 'setPriority', descriptor: '(I)V', args: [{ k: 'num', value: 3 }] },
+            },
+            { k: 'return', expr: { k: 'call-method', name: 'getPriority', descriptor: '()I', resultType: F64 } },
+        ]);
+    });
+
+    it('maps isX/setX and a lower-case acronym, and prefers a real field', () => {
+        const d = compile(`${T} function f(t: Thread): boolean { t.isDaemon = true; return t.isDaemon; }`)
+            .functions[0]!;
+        expect(stmts(d)).toMatchObject([
+            { k: 'expr', expr: { name: 'setDaemon' } },
+            { k: 'return', expr: { name: 'isDaemon' } },
+        ]);
+        const p = compile("import { Point } from 'java.awt'; function f(p: Point): number { return p.x; }")
+            .functions[0]!;
+        expect(stmts(p)).toMatchObject([{ k: 'return', expr: { k: 'field', name: 'x' } }]);
+    });
+
+    it('rejects unknown properties, read-only ones, and wrong types', () => {
+        expect(() => compile(`${T} function f(t: Thread): number { return t.nope; }`)).toThrow(/no field 'nope'/);
+        expect(() => compile(`${T} function f(t: Thread): void { t.id = 1; }`)).toThrow(/read-only/);
+        expect(() => compile(`${T} function f(t: Thread): void { t.priority = "x"; }`)).toThrow(/cannot assign string/);
     });
 });

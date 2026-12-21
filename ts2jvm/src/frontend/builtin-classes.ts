@@ -34,6 +34,19 @@ const SPECS: Record<string, Spec> = {
         fields: ['static MAX_VALUE:I', 'static MIN_VALUE:I'],
     },
     // java.awt.Point has public int fields and runs on a desktop JVM, so tests can exercise Java instance fields.
+    'java/lang/Thread': {
+        super: 'java/lang/Object',
+        ctors: ['()V'],
+        methods: [
+            `getName()${STR}`,
+            `setName(${STR})V`,
+            'getPriority()I',
+            'setPriority(I)V',
+            'isDaemon()Z',
+            'setDaemon(Z)V',
+            'getId()J',
+        ],
+    },
     'java/awt/Point': { super: 'java/lang/Object', ctors: ['(II)V'], fields: ['x:I', 'y:I'] },
     'java/lang/Math': {
         super: 'java/lang/Object',

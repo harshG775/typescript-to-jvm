@@ -50,6 +50,12 @@ declare module 'android.view' {
         setId(id: number): void;
         setPadding(left: number, top: number, right: number, bottom: number): void;
         setBackgroundColor(color: number): void;
+
+        // Kotlin-style properties: `view.id = 3` calls setId(3), `view.visibility` calls getVisibility().
+        id: number;
+        visibility: number;
+        /** Write-only: there is no getter. */
+        set backgroundColor(color: number);
     }
 
     export class KeyEvent {
@@ -63,6 +69,7 @@ declare module 'android.view' {
 
 declare module 'android.widget' {
     import { Context } from 'android.content';
+    import { CharSequence } from 'java.lang';
     import { View, ViewGroup } from 'android.view';
 
     export class TextView extends View {
@@ -70,6 +77,12 @@ declare module 'android.widget' {
         setText(text: string): void;
         setTextSize(size: number): void;
         setTextColor(color: number): void;
+
+        get text(): CharSequence;
+        set text(value: string);
+        textSize: number;
+        /** Write-only: there is no getter. */
+        set textColor(color: number);
     }
 
     /** Orientation: 0 = horizontal, 1 = vertical. */
@@ -88,6 +101,7 @@ declare module 'android.widget' {
 declare module 'android.app' {
     import { Context } from 'android.content';
     import { Bundle } from 'android.os';
+    import { CharSequence } from 'java.lang';
     import { KeyEvent, View } from 'android.view';
 
     export class Activity extends Context {
@@ -95,10 +109,16 @@ declare module 'android.app' {
         protected onCreate(savedInstanceState: Bundle | null): void;
         setContentView(view: View): void;
         setTitle(title: string): void;
+        get title(): CharSequence;
+        set title(value: string);
     }
 }
 
 declare module 'java.lang' {
+    export class CharSequence {
+        length(): number;
+        toString(): string;
+    }
     export class Integer {
         static readonly MAX_VALUE: number;
         static readonly MIN_VALUE: number;
