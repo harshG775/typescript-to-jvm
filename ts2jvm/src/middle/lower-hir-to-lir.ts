@@ -121,7 +121,9 @@ class Lowerer {
                 if (e.k === 'store') return { k: 'store', slot: e.slot, desc: e.desc, value: e.value };
                 if (e.k === 'putfield') return { ...e };
                 // A converted call result that is thrown away doesn't need converting.
-                if (e.k === 'convert') return { k: 'expr', expr: e.operand };
+                if (e.k === 'convert') {
+                    return e.operand.k === 'putfield' ? { ...e.operand } : { k: 'expr', expr: e.operand };
+                }
                 return { k: 'expr', expr: e };
             }
             case 'if':
@@ -180,6 +182,11 @@ class Lowerer {
         return args.map((a, i) => this.coerce(this.expr(a), params[i]!));
     }
 
+    /** A value of JVM type int/long/float/... (a field read, a field write used as a value) is a double in TypeScript. */
+    private toTs(e: LirExpr): LirExpr {
+        return NARROW_NUMERIC.has(e.desc) ? { k: 'convert', operand: e, desc: D_DOUBLE } : e;
+    }
+
     /** A call whose JVM return type is int/long/float/... is exposed to TypeScript as a double. */
     private adaptReturn(call: Extract<LirExpr, { k: 'call' | 'invoke' }>, descriptor: string): LirExpr {
         const ret = parseMethodDescriptor(descriptor).returns;
@@ -233,23 +240,26 @@ class Lowerer {
                     desc: descriptorOf(e.resultType),
                 };
             case 'field':
-                return {
+                return this.toTs({
                     k: 'getfield',
                     owner: e.owner,
                     name: e.name,
                     object: this.expr(e.object),
-                    desc: descriptorOf(e.type),
-                };
+                    desc: e.descriptor ?? descriptorOf(e.type),
+                });
+            case 'static-field':
+                return this.toTs({ k: 'getstatic', owner: e.owner, name: e.name, desc: e.descriptor });
             case 'set-field': {
-                const desc = descriptorOf(e.type);
-                return {
+                // The JVM field type may be int/long/float/...; the stored value is converted, and so is the result.
+                const desc = e.descriptor ?? descriptorOf(e.type);
+                return this.toTs({
                     k: 'putfield',
                     owner: e.owner,
                     name: e.name,
                     object: this.expr(e.object),
                     value: this.coerce(this.expr(e.rhs), desc),
                     desc,
-                };
+                });
             }
             case 'call-method':
                 return this.adaptReturn(

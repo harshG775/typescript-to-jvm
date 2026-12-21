@@ -14,6 +14,17 @@ export interface ForeignMethod {
     descriptor: string;
 }
 
+/**
+ * A field of an existing class. `type` is what TypeScript sees (an `int` field is `f64`);
+ * `descriptor` is the real JVM field type, so the middle end can convert at each read and write.
+ */
+export interface ForeignField {
+    name: string;
+    type: ValueType;
+    isStatic: boolean;
+    descriptor: string;
+}
+
 export interface ForeignClass {
     /** JVM internal name, e.g. `android/app/Activity`. */
     name: string;
@@ -22,6 +33,7 @@ export interface ForeignClass {
     isInterface: boolean;
     ctors: ForeignMethod[];
     methods: ForeignMethod[];
+    fields: ForeignField[];
 }
 
 /** Looks up classes by JVM internal name. Implemented by android.jar (real) and a small built-in table (tests). */
@@ -48,4 +60,11 @@ export function methodFromDescriptor(name: string, descriptor: string, isStatic:
     const returnType = typeFromDescriptor(d.returns);
     if (!returnType || params.some((p) => p === undefined)) return undefined;
     return { name, params: params as ValueType[], returnType, isStatic, descriptor };
+}
+
+/** Builds a ForeignField from a JVM field descriptor, or undefined if TS can't express its type (arrays). */
+export function fieldFromDescriptor(name: string, descriptor: string, isStatic: boolean): ForeignField | undefined {
+    const type = typeFromDescriptor(descriptor);
+    if (!type || type.kind === 'void') return undefined;
+    return { name, type, isStatic, descriptor };
 }

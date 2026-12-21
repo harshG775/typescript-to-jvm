@@ -1,9 +1,16 @@
-import { methodFromDescriptor, type ClassResolver, type ForeignClass, type ForeignMethod } from './type-registry.ts';
+import {
+    fieldFromDescriptor,
+    methodFromDescriptor,
+    type ClassResolver,
+    type ForeignClass,
+    type ForeignField,
+    type ForeignMethod,
+} from './type-registry.ts';
 
 /**
  * A tiny hand-written class table. It is the fallback when no Android SDK is found, and what the front-end
  * tests use so they don't depend on one. Real compiles read android.jar instead (see android/jar.ts).
- * Method strings are `[static ]name(descriptor)`.
+ * Method strings are `[static ]name(descriptor)`; field strings are `[static ]name:descriptor`.
  */
 interface Spec {
     super?: string;
@@ -11,6 +18,7 @@ interface Spec {
     interface?: true;
     ctors?: string[];
     methods?: string[];
+    fields?: string[];
 }
 
 const STR = 'Ljava/lang/String;';
@@ -20,9 +28,16 @@ const SPECS: Record<string, Spec> = {
     'java/lang/Object': { ctors: ['()V'] },
     'java/lang/CharSequence': { interface: true, super: 'java/lang/Object', methods: ['length()I'] },
     'java/lang/String': { super: 'java/lang/Object', interfaces: ['java/lang/CharSequence'] },
-    'java/lang/Integer': { super: 'java/lang/Object', methods: [`static parseInt(${STR})I`] },
+    'java/lang/Integer': {
+        super: 'java/lang/Object',
+        methods: [`static parseInt(${STR})I`],
+        fields: ['static MAX_VALUE:I', 'static MIN_VALUE:I'],
+    },
+    // java.awt.Point has public int fields and runs on a desktop JVM, so tests can exercise Java instance fields.
+    'java/awt/Point': { super: 'java/lang/Object', ctors: ['(II)V'], fields: ['x:I', 'y:I'] },
     'java/lang/Math': {
         super: 'java/lang/Object',
+        fields: ['static PI:D'],
         methods: [
             'static abs(D)D',
             'static floor(D)D',
@@ -44,6 +59,7 @@ const SPECS: Record<string, Spec> = {
         super: 'java/lang/Object',
         ctors: ['(Landroid/content/Context;)V'],
         methods: ['setId(I)V'],
+        fields: ['static VISIBLE:I', 'static INVISIBLE:I', 'static GONE:I'],
     },
     'android/widget/TextView': {
         super: 'android/view/View',
@@ -71,6 +87,14 @@ function parse(spec: string): ForeignMethod {
     return m;
 }
 
+function parseField(spec: string): ForeignField {
+    const isStatic = spec.startsWith('static ');
+    const [name, descriptor] = (isStatic ? spec.slice('static '.length) : spec).split(':');
+    const f = fieldFromDescriptor(name!, descriptor!, isStatic);
+    if (!f) throw new Error(`bad builtin field spec '${spec}'`);
+    return f;
+}
+
 export function builtinResolver(): ClassResolver {
     const cache = new Map<string, ForeignClass>();
     return {
@@ -86,6 +110,7 @@ export function builtinResolver(): ClassResolver {
                 isInterface: spec.interface === true,
                 ctors: (spec.ctors ?? []).map((c) => ({ ...parse(`<init>${c}`), isStatic: false })),
                 methods: (spec.methods ?? []).map(parse),
+                fields: (spec.fields ?? []).map(parseField),
             };
             cache.set(name, cls);
             return cls;

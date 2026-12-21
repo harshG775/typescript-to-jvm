@@ -230,6 +230,38 @@ describe('inheritance on the JVM', () => {
     });
 });
 
+describe('fields of existing Java classes', () => {
+    it('static constants, and reads and writes of instance fields', () => {
+        const ts = `
+            import { Integer } from 'java.lang';
+            import { Point } from 'java.awt';
+            function big(): number { return Integer.MAX_VALUE; }
+            function small(): number { return Integer.MIN_VALUE; }
+            function pi(): number { return Math.PI; }
+            function move(p: Point): number { p.x = p.x + 5; p.y = 7.9; return p.x * 100 + p.y; }
+            function chain(p: Point): number { let n = 0; n = p.x = 4; return n + p.x; }
+            function sum(): number { const p = new Point(1, 2); p.x = p.x + p.y; return p.x; }
+        `;
+        const java = `
+            java.awt.Point p = new java.awt.Point(10, 20);
+            System.out.println(Main.big());
+            System.out.println(Main.small());
+            System.out.println(Main.pi());
+            System.out.println(Main.move(p) + " " + p.x + " " + p.y);
+            System.out.println(Main.chain(p));
+            System.out.println(Main.sum());
+        `;
+        expect(run(ts, java)).toEqual([
+            '2.147483647E9',
+            '-2.147483648E9',
+            '3.141592653589793',
+            '1507.0 15 7',
+            '8.0',
+            '3.0',
+        ]);
+    });
+});
+
 describe.skipIf(!findAndroidSdk())('calling real Java classes (types read from android.jar)', () => {
     it('static and instance calls, int and interface parameters, overload choice', () => {
         const ts = `

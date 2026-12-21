@@ -412,3 +412,35 @@ describe('HIR front end: inferred types of Java results', () => {
         ]);
     });
 });
+
+describe('HIR front end: fields of existing classes', () => {
+    const POINT = "import { Point } from 'java.awt';";
+
+    it('reads a static constant, with the real JVM type kept next to the TS type', () => {
+        const fn = compile("import { View } from 'android.view'; function f(): number { return View.GONE; }")
+            .functions[0]!;
+        expect(stmts(fn)).toEqual([
+            {
+                k: 'return',
+                expr: { k: 'static-field', owner: 'android/view/View', name: 'GONE', type: F64, descriptor: 'I' },
+            },
+        ]);
+    });
+
+    it('reads and writes an instance field of a Java class', () => {
+        const fn = compile(`${POINT} function f(p: Point): number { p.x = 3; return p.y; }`).functions[0]!;
+        expect(stmts(fn)).toMatchObject([
+            { k: 'expr', expr: { k: 'set-field', owner: 'java/awt/Point', name: 'x', type: F64, descriptor: 'I' } },
+            { k: 'return', expr: { k: 'field', owner: 'java/awt/Point', name: 'y', type: F64, descriptor: 'I' } },
+        ]);
+    });
+
+    it('rejects unknown fields, static/instance mix-ups and static assignment', () => {
+        const V = "import { View } from 'android.view';";
+        expect(() => compile(`${V} function f(): number { return View.NOPE; }`)).toThrow(/unknown field 'View.NOPE'/);
+        expect(() => compile(`${V} function f(v: View): number { return v.GONE; }`)).toThrow(/is a static field/);
+        expect(() => compile(`${POINT} function f(): number { return Point.x; }`)).toThrow(/instance field/);
+        expect(() => compile(`${V} function f(): void { View.GONE = 1; }`)).toThrow(/static field/);
+        expect(() => compile('class A {} function f(): void { A.x; }')).toThrow(/static members of 'A'/);
+    });
+});

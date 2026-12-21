@@ -11,9 +11,11 @@ import {
     type ClassInfo,
 } from '../classfile/reader.ts';
 import {
+    fieldFromDescriptor,
     methodFromDescriptor,
     type ClassResolver,
     type ForeignClass,
+    type ForeignField,
     type ForeignMethod,
 } from '../frontend/type-registry.ts';
 
@@ -65,10 +67,16 @@ export class Jar {
     }
 }
 
-/** Turns a parsed class into what the front end needs: public/protected members whose types TS can express. */
+/** Turns a parsed class into what the front end needs: public/protected methods and fields whose types TS can express. */
 export function foreignFromInfo(info: ClassInfo): ForeignClass {
     const ctors: ForeignMethod[] = [];
     const methods: ForeignMethod[] = [];
+    const fields: ForeignField[] = [];
+    for (const f of info.fields) {
+        if (!(f.access & (ACC_PUBLIC | ACC_PROTECTED)) || f.access & ACC_SYNTHETIC) continue;
+        const ff = fieldFromDescriptor(f.name, f.descriptor, (f.access & ACC_STATIC) !== 0);
+        if (ff) fields.push(ff);
+    }
     for (const m of info.methods) {
         if (!(m.access & (ACC_PUBLIC | ACC_PROTECTED)) || m.access & (ACC_SYNTHETIC | ACC_BRIDGE)) continue;
         if (m.name === '<clinit>') continue;
@@ -83,6 +91,7 @@ export function foreignFromInfo(info: ClassInfo): ForeignClass {
         isInterface: (info.access & ACC_INTERFACE) !== 0,
         ctors,
         methods,
+        fields,
     };
 }
 

@@ -478,11 +478,14 @@ class FunctionGen {
                 this.expr(e.object);
                 c.getfield(e.owner, e.name, e.desc);
                 return;
+            case 'getstatic':
+                c.getstatic(e.owner, e.name, e.desc);
+                return;
             case 'putfield':
                 this.expr(e.object);
                 this.expr(e.value);
                 // Copy the value under the object so one copy is left after the store.
-                c.op(e.desc === 'D' ? 'dup2_x1' : 'dup_x1');
+                c.op(e.desc === 'D' || e.desc === 'J' ? 'dup2_x1' : 'dup_x1');
                 c.putfield(e.owner, e.name, e.desc);
                 return;
             case 'invoke':

@@ -26,20 +26,20 @@ flowchart TD
 
 ## Where each stage lives
 
-| # | Stage | Where |
-|---|-------|-------|
-| 1.1 | TypeScript source | `src/main.ts`, written in our static subset |
-| 1.2 | Subset check | planned; rules modeled on the ArkTS cookbook |
-| 1.3 | Parse + typecheck | `ts2jvm/src/frontend/compile-file.ts` |
-| 1.4 | HIR | `frontend/lower-ts-to-hir.ts`, `type-registry.ts`; reads Java signatures from `android.jar` |
-| 1.5 | LIR | `middle/lower-hir-to-lir.ts` |
-| 1.6 | Codegen | `backend/codegen.ts`, `classfile/code-builder.ts` |
-| 1.7 | ClassWriter | `classfile/class-writer.ts` |
-| 2 | D8 | `android/sdk.ts` (`d8`); takes `android.jar` as its library |
-| 3 | Package | `android/build-apk.ts`: `aapt2 link` with a generated manifest, then `jar --update` adds `classes.dex` |
+| #   | Stage               | Where                                                                                                                                                                                                                                                                                                |
+| --- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1.1 | TypeScript source   | `src/main.ts`, written in our static subset                                                                                                                                                                                                                                                          |
+| 1.2 | Subset check        | planned; rules modeled on the ArkTS cookbook                                                                                                                                                                                                                                                         |
+| 1.3 | Parse + typecheck   | `ts2jvm/src/frontend/compile-file.ts`                                                                                                                                                                                                                                                                |
+| 1.4 | HIR                 | `frontend/lower-ts-to-hir.ts`, `type-registry.ts`; reads Java signatures from `android.jar`                                                                                                                                                                                                          |
+| 1.5 | LIR                 | `middle/lower-hir-to-lir.ts`                                                                                                                                                                                                                                                                         |
+| 1.6 | Codegen             | `backend/codegen.ts`, `classfile/code-builder.ts`                                                                                                                                                                                                                                                    |
+| 1.7 | ClassWriter         | `classfile/class-writer.ts`                                                                                                                                                                                                                                                                          |
+| 2   | D8                  | `android/sdk.ts` (`d8`); takes `android.jar` as its library                                                                                                                                                                                                                                          |
+| 3   | Package             | `android/build-apk.ts`: `aapt2 link` with a generated manifest, then `jar --update` adds `classes.dex`                                                                                                                                                                                               |
 | 4-5 | zipalign, apksigner | `android/build-apk.ts`: `zipalign` first, then `apksigner sign` with the debug keystore, then `apksigner verify`. Nothing touches the APK after signing, as the [apksigner](https://developer.android.com/tools/apksigner) and [zipalign](https://developer.android.com/tools/zipalign) docs require |
-| 6 | Install | `pnpm install:device` (`adb install`) |
-| 7 | Run | Android, not our code |
+| 6   | Install             | `pnpm install:device` (`adb install`)                                                                                                                                                                                                                                                                |
+| 7   | Run                 | Android, not our code                                                                                                                                                                                                                                                                                |
 
 `android.jar` is read on demand (`android/jar.ts`, `classfile/reader.ts`).
 

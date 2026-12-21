@@ -132,7 +132,7 @@ class MainActivity extends Activity {
             .apply();
 
         const root = new LinearLayout(this);
-        root.setOrientation(1);
+        root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(48, 80, 48, 80);
         root.setBackgroundColor(Color.parseColor('#F5F7FA'));
 

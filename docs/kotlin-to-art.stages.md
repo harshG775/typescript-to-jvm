@@ -21,15 +21,15 @@ flowchart TD
 
 ## Where each stage lives
 
-| # | Stage | Tool |
-|---|-------|------|
-| 1a | Resources | `aapt2 compile` + `aapt2 link` (generates `R.java`, `resources.arsc`) |
-| 1b | Code | `javac` or `kotlinc`, needs `R.java` from 1a |
-| 2 | D8/R8 | `.class` to `classes.dex`; R8 also shrinks and obfuscates |
-| 3 | Package | dex + resources zipped into an unsigned `.apk` (Gradle's package task) |
+| #   | Stage               | Tool                                                                                                                                                                                                                                                                                                                                            |
+| --- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1a  | Resources           | `aapt2 compile` + `aapt2 link` (generates `R.java`, `resources.arsc`)                                                                                                                                                                                                                                                                           |
+| 1b  | Code                | `javac` or `kotlinc`, needs `R.java` from 1a                                                                                                                                                                                                                                                                                                    |
+| 2   | D8/R8               | `.class` to `classes.dex`; R8 also shrinks and obfuscates                                                                                                                                                                                                                                                                                       |
+| 3   | Package             | dex + resources zipped into an unsigned `.apk` (Gradle's package task)                                                                                                                                                                                                                                                                          |
 | 4-5 | zipalign, apksigner | `zipalign` runs before `apksigner`: any change to the APK after `apksigner` signs it invalidates the signature. (The opposite order, align after signing, applies only to `jarsigner`, which is not recommended.) Sources: [apksigner](https://developer.android.com/tools/apksigner), [zipalign](https://developer.android.com/tools/zipalign) |
-| 6 | Install | `PackageManager`; `dex2oat` compiles ahead of time, often profile-guided and sometimes later at idle |
-| 7 | Run | Zygote forks the process, ART runs the dex, the app calls the Framework, which calls the kernel |
+| 6   | Install             | `PackageManager`; `dex2oat` compiles ahead of time, often profile-guided and sometimes later at idle                                                                                                                                                                                                                                            |
+| 7   | Run                 | Zygote forks the process, ART runs the dex, the app calls the Framework, which calls the kernel                                                                                                                                                                                                                                                 |
 
 ## Difference from the TypeScript flow
 

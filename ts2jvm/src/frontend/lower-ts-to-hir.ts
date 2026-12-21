@@ -152,6 +152,7 @@ function typeOf(e: HirExpr): ValueType {
         case 'this':
         case 'field':
         case 'set-field':
+        case 'static-field':
             return e.type;
     }
 }
@@ -596,10 +597,25 @@ class Lowerer {
         return this.resolver.lookup(cls)?.ctors ?? [];
     }
 
-    private fieldOf(cls: string, name: string): ValueType | undefined {
-        for (let c = this.byInternal.get(cls); c; c = this.byInternal.get(c.superName)) {
-            const f = c.fields.get(name);
-            if (f) return f;
+    /**
+     * A field called `name` on `cls` or anything it inherits from, user or existing class. `owner` is the class
+     * that declares it; `descriptor` (existing classes only) is the real JVM type.
+     */
+    private findField(
+        cls: string,
+        name: string,
+    ): { type: ValueType; isStatic: boolean; owner: string; descriptor?: string } | undefined {
+        const visited = new Set<string>([cls]);
+        for (const c of visited) {
+            const user = this.byInternal.get(c);
+            if (user) {
+                const type = user.fields.get(name);
+                if (type) return { type, isStatic: false, owner: c };
+            } else {
+                const f = this.resolver.lookup(c)?.fields.find((x) => x.name === name);
+                if (f) return { type: f.type, isStatic: f.isStatic, owner: c, descriptor: f.descriptor };
+            }
+            for (const p of this.parentsOf(c)) visited.add(p);
         }
         return undefined;
     }
@@ -832,18 +848,57 @@ class Lowerer {
         return { k: 'this', type: { kind: 'object', className: cls } };
     }
 
-    private lowerFieldAccess(node: ts.PropertyAccessExpression): Extract<HirExpr, { k: 'field' }> {
+    private lowerFieldAccess(node: ts.PropertyAccessExpression): Extract<HirExpr, { k: 'field' | 'static-field' }> {
         if (node.questionDotToken) errorAtNode(node, 'optional chaining is not supported');
         if (!ts.isIdentifier(node.name)) errorAtNode(node.name, 'private names are not supported');
-        const object = this.lowerExpr(node.expression);
+        const target = node.expression;
+        if (ts.isIdentifier(target) && !this.lookup(target.text)) {
+            if (this.classes.has(target.text)) {
+                errorAtNode(node, `static members of '${target.text}' are not supported`);
+            }
+            const internal = this.foreign.get(target.text);
+            if (internal) return this.lowerStaticField(node.name, `${target.text}.${node.name.text}`, internal);
+        }
+        const object = this.lowerExpr(target);
         const t = typeOf(object);
-        if (t.kind !== 'object') return errorAtNode(node.expression, `'${describe(t)}' has no fields or methods`);
-        const type = this.fieldOf(t.className, node.name.text);
-        if (!type) {
+        if (t.kind !== 'object') return errorAtNode(target, `'${describe(t)}' has no fields or methods`);
+        const found = this.findField(t.className, node.name.text);
+        if (!found) {
             const hint = this.methodsNamed(t.className, node.name.text).length ? ' (methods can only be called)' : '';
             errorAtNode(node.name, `'${t.className}' has no field '${node.name.text}'${hint}`);
         }
-        return { k: 'field', object, owner: t.className, name: node.name.text, type };
+        if (found.isStatic) {
+            errorAtNode(
+                node.name,
+                `'${node.name.text}' is a static field; access it through the class, not an instance`,
+            );
+        }
+        return {
+            k: 'field',
+            object,
+            owner: t.className,
+            name: node.name.text,
+            type: found.type,
+            ...(found.descriptor ? { descriptor: found.descriptor } : {}),
+        };
+    }
+
+    /** `View.VISIBLE`: a static field of an existing class (inherited ones included). */
+    private lowerStaticField(
+        name: ts.Identifier,
+        qualified: string,
+        cls: string,
+    ): Extract<HirExpr, { k: 'static-field' }> {
+        const found = this.findField(cls, name.text);
+        if (!found) return errorAtNode(name, `unknown field '${qualified}'`);
+        if (!found.isStatic) return errorAtNode(name, `'${qualified}' is an instance field, not a static one`);
+        return {
+            k: 'static-field',
+            owner: found.owner,
+            name: name.text,
+            type: found.type,
+            descriptor: found.descriptor!,
+        };
     }
 
     private lowerNew(node: ts.NewExpression): HirExpr {
@@ -946,6 +1001,12 @@ class Lowerer {
     private lowerAssign(node: ts.BinaryExpression): HirExpr {
         if (ts.isPropertyAccessExpression(node.left)) {
             const target = this.lowerFieldAccess(node.left);
+            if (target.k === 'static-field') {
+                return errorAtNode(
+                    node.left,
+                    `assigning to the static field '${node.left.getText()}' is not supported`,
+                );
+            }
             const rhs = this.lowerExpr(node.right);
             if (!this.assignable(typeOf(rhs), target.type)) {
                 errorAtNode(node.right, `cannot assign ${describe(typeOf(rhs))} to ${describe(target.type)}`);
@@ -957,6 +1018,7 @@ class Lowerer {
                 name: target.name,
                 type: target.type,
                 rhs,
+                ...(target.descriptor ? { descriptor: target.descriptor } : {}),
             };
         }
         if (!ts.isIdentifier(node.left)) return errorAtNode(node.left, 'can only assign to a variable or a field');

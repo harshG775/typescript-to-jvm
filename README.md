@@ -36,7 +36,7 @@ pnpm typecheck        # typecheck your app (src/)
 pnpm build            # src/main.ts -> build/classes/Main.class
 pnpm apk              # src/main.ts -> build/app.apk (needs ANDROID_HOME)
 pnpm install:device   # same, then adb install
-pnpm test:compiler    # compiler tests (74)
+pnpm test:compiler    # compiler tests (81)
 pnpm lint             # oxlint (config: .oxlintrc.json); lint:fix applies safe fixes
 pnpm format           # oxfmt (config: .oxfmtrc.json); format:check only verifies
 pnpm check            # lint + format:check + both typechecks
@@ -107,7 +107,7 @@ The CLI is a `.ts` file run directly by Node. That works here because the worksp
 - [x] `extends` an imported or user class; `super(...)`, `super.method()`, overriding; a method that would not override (different JVM signature) is an error
 - [x] `new` and instance/static calls on imported classes, interface receivers (`invokeinterface`), overload choice (cheapest conversion wins), subtype-aware assignability
 - [x] `int`/`float`/`long`: `number` is converted (d2i, d2f, ...) at each Java call; Java results are converted back to `number`. No TS-level int type
-- [ ] Static fields and constants (`View.VISIBLE`), instance fields on Java classes
+- [x] Static fields and constants (`View.VISIBLE`) and instance fields on Java classes, read and write; `int`/`long`/`float` fields convert like call parameters. Assigning a static field is an error; static members of user classes are not supported yet
 - [ ] Overriding Java methods that take int/float parameters (`onKeyDown(int, KeyEvent)`)
 - [ ] Interfaces (`implements`), listeners, arrays, `for`/`switch`
 - [ ] Generics, closures, async

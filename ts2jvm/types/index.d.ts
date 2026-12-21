@@ -43,6 +43,9 @@ declare module 'android.view' {
     import { Context } from 'android.content';
 
     export class View {
+        static readonly VISIBLE: number;
+        static readonly INVISIBLE: number;
+        static readonly GONE: number;
         constructor(context: Context);
         setId(id: number): void;
         setPadding(left: number, top: number, right: number, bottom: number): void;
@@ -67,6 +70,8 @@ declare module 'android.widget' {
 
     /** Orientation: 0 = horizontal, 1 = vertical. */
     export class LinearLayout extends ViewGroup {
+        static readonly HORIZONTAL: number;
+        static readonly VERTICAL: number;
         constructor(context: Context);
         setOrientation(orientation: number): void;
     }
@@ -90,6 +95,8 @@ declare module 'android.app' {
 
 declare module 'java.lang' {
     export class Integer {
+        static readonly MAX_VALUE: number;
+        static readonly MIN_VALUE: number;
         static parseInt(s: string): number;
         static toHexString(i: number): string;
     }

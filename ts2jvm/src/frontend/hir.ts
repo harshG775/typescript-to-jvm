@@ -117,8 +117,19 @@ export type HirExpr =
     | { k: 'this'; type: ValueType }
     /** `descriptor` is the chosen constructor's JVM signature. */
     | { k: 'new'; className: string; descriptor: string; args: HirExpr[]; resultType: ValueType }
-    | { k: 'field'; object: HirExpr; owner: string; name: string; type: ValueType }
-    | { k: 'set-field'; object: HirExpr; owner: string; name: string; type: ValueType; rhs: HirExpr }
+    /** `descriptor` is the JVM field type, set only for fields of existing classes (an `int` field has type f64 here). */
+    | { k: 'field'; object: HirExpr; owner: string; name: string; type: ValueType; descriptor?: string }
+    | {
+          k: 'set-field';
+          object: HirExpr;
+          owner: string;
+          name: string;
+          type: ValueType;
+          rhs: HirExpr;
+          descriptor?: string;
+      }
+    /** `View.VISIBLE`: a static field of an existing class. `descriptor` is the JVM field type. */
+    | { k: 'static-field'; owner: string; name: string; type: ValueType; descriptor: string }
     /**
      * Instance method call. `owner` is the receiver's static class; `descriptor` the chosen overload's JVM signature.
      * `special` is a `super.m()` call; `iface` means the receiver's class is an interface.

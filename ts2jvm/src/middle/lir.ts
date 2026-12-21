@@ -99,6 +99,7 @@ export type LirExpr =
     | { k: 'checkcast'; cls: string; operand: LirExpr; desc: Desc }
     | { k: 'new'; cls: string; descriptor: string; args: LirExpr[]; desc: Desc }
     | { k: 'getfield'; owner: string; name: string; object: LirExpr; desc: Desc }
+    | { k: 'getstatic'; owner: string; name: string; desc: Desc }
     /** Field assignment used as a value: leaves the stored value on the stack. */
     | { k: 'putfield'; owner: string; name: string; object: LirExpr; value: LirExpr; desc: Desc }
     /** Instance call: `virtual` for methods, `special` for constructors and super calls. */

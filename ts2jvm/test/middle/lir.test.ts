@@ -330,3 +330,29 @@ describe('HIR -> LIR: Android classes', () => {
         ]);
     });
 });
+
+describe('HIR -> LIR: fields of existing classes', () => {
+    it('converts an int static constant to a number', () => {
+        const fn = lower("import { View } from 'android.view'; function f(): number { return View.GONE; }")
+            .functions[0]!;
+        expect(stmts(fn)).toMatchObject([
+            {
+                k: 'return',
+                value: {
+                    k: 'convert',
+                    desc: 'D',
+                    operand: { k: 'getstatic', owner: 'android/view/View', name: 'GONE', desc: 'I' },
+                },
+            },
+        ]);
+    });
+
+    it('converts on int instance fields: number to int on write, int to number on read', () => {
+        const fn = lower("import { Point } from 'java.awt'; function f(p: Point): number { p.x = 3; return p.y; }")
+            .functions[0]!;
+        expect(stmts(fn)).toMatchObject([
+            { k: 'putfield', owner: 'java/awt/Point', name: 'x', desc: 'I', value: { k: 'convert', desc: 'I' } },
+            { k: 'return', value: { k: 'convert', desc: 'D', operand: { k: 'getfield', name: 'y', desc: 'I' } } },
+        ]);
+    });
+});

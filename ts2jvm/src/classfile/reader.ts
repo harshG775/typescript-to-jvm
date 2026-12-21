@@ -4,6 +4,7 @@ export interface ClassInfo {
     superName: string | null;
     interfaces: string[];
     access: number;
+    fields: { name: string; descriptor: string; access: number }[];
     methods: { name: string; descriptor: string; access: number }[];
 }
 
@@ -14,7 +15,7 @@ export const ACC_BRIDGE = 0x0040;
 export const ACC_INTERFACE = 0x0200;
 export const ACC_SYNTHETIC = 0x1000;
 
-/** Parses a class file: constant pool, class names, and the method table. Attributes are skipped. */
+/** Parses a class file: constant pool, class names, and the field and method tables. Attributes are skipped. */
 export function readClass(bytes: Uint8Array): ClassInfo {
     const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     let pos = 0;
@@ -93,9 +94,13 @@ export function readClass(bytes: Uint8Array): ClassInfo {
             pos += len;
         }
     };
+    const fields: ClassInfo['fields'] = [];
     for (let n = u2(); n > 0; n--) {
-        pos += 6; // fields: access, name, descriptor
+        const fAccess = u2();
+        const fName = str(u2());
+        const descriptor = str(u2());
         skipAttributes();
+        fields.push({ name: fName, descriptor, access: fAccess });
     }
     const methods: ClassInfo['methods'] = [];
     for (let n = u2(); n > 0; n--) {
@@ -106,5 +111,5 @@ export function readClass(bytes: Uint8Array): ClassInfo {
         methods.push({ name: mName, descriptor, access: mAccess });
     }
 
-    return { name, superName: superIndex === 0 ? null : cls(superIndex), interfaces, access, methods };
+    return { name, superName: superIndex === 0 ? null : cls(superIndex), interfaces, access, fields, methods };
 }
