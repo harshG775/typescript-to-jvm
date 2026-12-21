@@ -262,6 +262,32 @@ describe('fields of existing Java classes', () => {
     });
 });
 
+describe('overriding Java methods that take or return int/long', () => {
+    it('a bridge with the Java signature calls the TS method, converting both ways', () => {
+        const ts = `
+            import { ByteArrayOutputStream, InputStream } from 'java.io';
+            class Counter extends ByteArrayOutputStream {
+                total: number = 0;
+                write(b: number): void { this.total = this.total + b; }
+            }
+            class Ones extends InputStream {
+                read(): number { return 1.9; }
+                skip(n: number): number { return n * 2; }
+            }
+        `;
+        const java = `
+            Counter c = new Counter();
+            c.write(5);
+            ((java.io.OutputStream) c).write(7);
+            System.out.println(c.total);
+            java.io.InputStream in = new Ones();
+            System.out.println(in.read());
+            System.out.println(in.skip(21L));
+        `;
+        expect(run(ts, java)).toEqual(['12.0', '1', '42']);
+    });
+});
+
 describe.skipIf(!findAndroidSdk())('calling real Java classes (types read from android.jar)', () => {
     it('static and instance calls, int and interface parameters, overload choice', () => {
         const ts = `

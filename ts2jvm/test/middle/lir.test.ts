@@ -356,3 +356,34 @@ describe('HIR -> LIR: fields of existing classes', () => {
         ]);
     });
 });
+
+describe('HIR -> LIR: bridge methods', () => {
+    it('adds a method with the inherited descriptor that converts int to number and calls the TS method', () => {
+        const src = `import { Activity } from 'android.app'; import { KeyEvent } from 'android.view';
+            class S extends Activity { onKeyDown(code: number, e: KeyEvent): boolean { return true; } }`;
+        const { methods } = lower(src).classes[0]!;
+        expect(methods.map((m) => m.descriptor)).toEqual([
+            '(DLandroid/view/KeyEvent;)Z',
+            '(ILandroid/view/KeyEvent;)Z',
+        ]);
+        const bridge = methods[1]!;
+        expect(bridge.name).toBe('onKeyDown');
+        expect(bridge.params).toEqual([
+            { name: 'p0', desc: 'I', slot: 1 },
+            { name: 'p1', desc: 'Landroid/view/KeyEvent;', slot: 2 },
+        ]);
+        expect(bridge.body).toMatchObject({
+            k: 'return',
+            value: {
+                k: 'invoke',
+                kind: 'virtual',
+                owner: 'S',
+                descriptor: '(DLandroid/view/KeyEvent;)Z',
+                args: [
+                    { k: 'convert', desc: 'D', operand: { k: 'load', slot: 1, desc: 'I' } },
+                    { k: 'load', slot: 2 },
+                ],
+            },
+        });
+    });
+});

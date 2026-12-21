@@ -75,6 +75,11 @@ export interface HirFunction {
      */
     locals: HirLocal[];
     body: HirStmt;
+    /**
+     * Methods only. JVM descriptors of inherited methods this one overrides whose parameters are Java int/float/long
+     * (`onKeyDown(int, KeyEvent)`): the TS method takes numbers, so each gets a bridge method with that descriptor.
+     */
+    bridges?: string[];
 }
 
 export type HirStmt =

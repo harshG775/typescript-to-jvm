@@ -66,6 +66,10 @@ const SPECS: Record<string, Spec> = {
         ctors: ['(Landroid/content/Context;)V'],
         methods: [`setText(${CHARS})V`, 'setTextSize(F)V', `getText()${CHARS}`],
     },
+    'android/view/KeyEvent': { super: 'java/lang/Object', methods: ['getKeyCode()I'] },
+    // Abstract classes with int/long methods that run on a desktop JVM, for the override-bridge tests.
+    'java/io/InputStream': { super: 'java/lang/Object', ctors: ['()V'], methods: ['read()I', 'skip(J)J'] },
+    'java/io/ByteArrayOutputStream': { super: 'java/lang/Object', ctors: ['()V'], methods: ['write(I)V', 'size()I'] },
     'android/app/Activity': {
         super: 'android/content/Context',
         ctors: ['()V'],
@@ -73,7 +77,7 @@ const SPECS: Record<string, Spec> = {
             'onCreate(Landroid/os/Bundle;)V',
             'setContentView(Landroid/view/View;)V',
             `setTitle(${CHARS})V`,
-            'onKeyDown(ILjava/lang/Object;)Z',
+            'onKeyDown(ILandroid/view/KeyEvent;)Z',
         ],
     },
 };

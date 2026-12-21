@@ -56,9 +56,13 @@ export function generateClasses(program: LirProgram, opts: CodegenOptions = {}):
 
 function kindOf(desc: string): Kind {
     if (desc === 'D') return 'd';
-    if (desc === 'Z' || desc === 'I') return 'i';
+    if (desc === 'J') return 'l';
+    if (desc === 'F') return 'f';
+    if ('ZIBSC'.includes(desc) && desc.length === 1) return 'i';
     return 'a';
 }
+
+const RETURN_OPS = { i: 'ireturn', l: 'lreturn', f: 'freturn', d: 'dreturn', a: 'areturn' } as const;
 
 const NUM_TO_STRING = '$ts2jvm$num';
 
@@ -149,7 +153,7 @@ class FunctionGen {
 
     private temp(kind: Kind): number {
         const slot = this.nextTemp;
-        this.nextTemp += kind === 'd' ? 2 : 1;
+        this.nextTemp += kind === 'd' || kind === 'l' ? 2 : 1;
         return slot;
     }
 
@@ -224,7 +228,7 @@ class FunctionGen {
         const c = this.c;
         const ret = (): void => {
             if (this.returnDesc === 'V') c.op('return');
-            else c.op(this.returnDesc === 'D' ? 'dreturn' : kindOf(this.returnDesc) === 'i' ? 'ireturn' : 'areturn');
+            else c.op(RETURN_OPS[kindOf(this.returnDesc)]);
         };
 
         if (value) this.expr(value);

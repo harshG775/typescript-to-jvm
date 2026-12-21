@@ -444,3 +444,21 @@ describe('HIR front end: fields of existing classes', () => {
         expect(() => compile('class A {} function f(): void { A.x; }')).toThrow(/static members of 'A'/);
     });
 });
+
+describe('HIR front end: overriding methods with Java int/float/long parameters', () => {
+    const IMPORTS = "import { Activity } from 'android.app'; import { Bundle } from 'android.os';";
+    const KEY = "import { KeyEvent } from 'android.view';";
+
+    it('records a bridge for the inherited JVM signature', () => {
+        const { classes } = compile(
+            `${IMPORTS} ${KEY} class S extends Activity { onKeyDown(code: number, e: KeyEvent): boolean { return true; } }`,
+        );
+        const m = classes[0]!.methods[0]!;
+        expect(m.bridges).toEqual(['(ILandroid/view/KeyEvent;)Z']);
+    });
+
+    it('needs no bridge when the descriptor already matches', () => {
+        const { classes } = compile(`${IMPORTS} class S extends Activity { onCreate(b: Bundle | null): void {} }`);
+        expect(classes[0]!.methods.map((m) => m.bridges)).toEqual([undefined]);
+    });
+});

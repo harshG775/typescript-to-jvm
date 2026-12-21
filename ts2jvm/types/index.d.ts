@@ -52,6 +52,10 @@ declare module 'android.view' {
         setBackgroundColor(color: number): void;
     }
 
+    export class KeyEvent {
+        getKeyCode(): number;
+    }
+
     export class ViewGroup extends View {
         addView(child: View): void;
     }
@@ -84,9 +88,10 @@ declare module 'android.widget' {
 declare module 'android.app' {
     import { Context } from 'android.content';
     import { Bundle } from 'android.os';
-    import { View } from 'android.view';
+    import { KeyEvent, View } from 'android.view';
 
     export class Activity extends Context {
+        onKeyDown(keyCode: number, event: KeyEvent): boolean;
         protected onCreate(savedInstanceState: Bundle | null): void;
         setContentView(view: View): void;
         setTitle(title: string): void;

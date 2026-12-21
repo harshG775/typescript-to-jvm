@@ -4,6 +4,7 @@ import { Context } from 'android.content';
 import { Color } from 'android.graphics';
 import { Bundle } from 'android.os';
 import { Log } from 'android.util';
+import { KeyEvent } from 'android.view';
 import { LinearLayout, ScrollView, TextView } from 'android.widget';
 import { Integer } from 'java.lang';
 
@@ -161,5 +162,11 @@ class MainActivity extends Activity {
         this.setContentView(scroll);
 
         Log.d('ts2jvm', 'demo screen built, opened ' + opens + ' times');
+    }
+
+    // Overrides Activity.onKeyDown(int, KeyEvent): the compiler adds a bridge with the Java signature.
+    onKeyDown(keyCode: number, event: KeyEvent): boolean {
+        Log.d('ts2jvm', 'key ' + keyCode);
+        return super.onKeyDown(keyCode, event);
     }
 }

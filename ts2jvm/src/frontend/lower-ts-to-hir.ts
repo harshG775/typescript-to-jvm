@@ -41,7 +41,7 @@ interface FunctionSig {
 }
 
 /** Methods and constructors, user-written or from an existing class, share one shape. */
-type Method = ForeignMethod;
+type Method = ForeignMethod & { bridges?: string[] };
 
 interface ClassSig {
     /** JVM internal name. */
@@ -368,22 +368,32 @@ class Lowerer {
     }
 
     /**
-     * A method that shares a name and arity with an inherited one must have its exact JVM signature, or it
-     * silently wouldn't override anything. (E.g. Android's `onKeyDown(int, KeyEvent)` takes an int, which a TS
-     * `number` parameter can't match.)
+     * A method that shares a name and arity with an inherited one has to override it, or it silently wouldn't.
+     * Either it has the exact JVM signature, or it matches in TypeScript terms (every JVM int/float/long is a
+     * `number`), in which case the class gets a bridge method with the inherited signature (see `bridges`).
+     * Anything else is an error.
      */
     private checkOverride(sig: ClassSig, method: Method, node: ts.Node): void {
         const inherited = this.methodsNamed(sig.superName, method.name).filter(
             (m) => !m.isStatic && m.params.length === method.params.length,
         );
-        if (inherited.length > 0 && !inherited.some((m) => m.descriptor === method.descriptor)) {
+        if (inherited.length === 0) return;
+        const overridden = inherited.filter(
+            (m) =>
+                m.descriptor === method.descriptor ||
+                (m.params.every((p, i) => typesEqual(p, method.params[i]!)) &&
+                    typesEqual(m.returnType, method.returnType)),
+        );
+        if (overridden.length === 0) {
             errorAtNode(
                 node,
                 `'${method.name}' doesn't match the JVM signature of the inherited method ` +
                     `(${inherited.map((m) => m.descriptor).join(' or ')}; this one is ${method.descriptor}). ` +
-                    `Overriding methods that take Java int/float/long parameters isn't supported yet`,
+                    `Its parameter and return types must be the inherited ones (a Java int/float/long is a number)`,
             );
         }
+        const bridges = overridden.map((m) => m.descriptor).filter((d) => d !== method.descriptor);
+        if (bridges.length > 0) method.bridges = bridges;
     }
 
     private lowerClass(node: ts.ClassDeclaration): HirClass {
@@ -395,7 +405,8 @@ class Lowerer {
             if (ts.isMethodDeclaration(member)) {
                 const mname = (member.name as ts.Identifier).text;
                 const m = sig.methods.get(mname)!;
-                methods.push(this.lowerCallable(member, mname, m, sig.internal));
+                const fn = this.lowerCallable(member, mname, m, sig.internal);
+                methods.push(m.bridges ? { ...fn, bridges: m.bridges } : fn);
             } else if (ts.isConstructorDeclaration(member)) {
                 ctorNode = member;
             }

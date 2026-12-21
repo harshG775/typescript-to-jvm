@@ -89,8 +89,40 @@ class Lowerer {
             superName: c.superName,
             fields: c.fields.map((f) => ({ name: f.name, desc: descriptorOf(f.type) })),
             ctor: { ...ctor, body: { k: 'block', stmts: [superCall, ctor.body] } },
-            methods: c.methods.map((m) => this.lowerFunction(m)),
+            methods: c.methods.flatMap((m) => [
+                this.lowerFunction(m),
+                ...(m.bridges ?? []).map((d) => this.bridge(c.name, m, d)),
+            ]),
         };
+    }
+
+    /**
+     * A method with the inherited JVM signature (`onKeyDown(ILandroid/view/KeyEvent;)Z`) that converts its
+     * int/float/long parameters to numbers, calls the TS method, and converts the result back.
+     */
+    private bridge(owner: string, fn: HirFunction, descriptor: string): LirFunction {
+        const d = parseMethodDescriptor(descriptor);
+        let slot = 1;
+        const params = d.params.map((desc, i) => {
+            const p = { name: `p${i}`, desc, slot };
+            slot += desc === D_DOUBLE || desc === 'J' ? 2 : 1;
+            return p;
+        });
+        const call: LirExpr = {
+            k: 'invoke',
+            kind: 'virtual',
+            owner,
+            name: fn.name,
+            descriptor: functionDescriptor(fn),
+            object: { k: 'load', slot: 0, desc: `L${owner};` },
+            args: params.map((p) => this.toTs({ k: 'load', slot: p.slot, desc: p.desc })),
+            desc: descriptorOf(fn.returnType),
+        };
+        const body: LirStmt =
+            d.returns === D_VOID
+                ? { k: 'block', stmts: [{ k: 'expr', expr: call }] }
+                : { k: 'return', value: this.coerce(call, d.returns) };
+        return { name: fn.name, descriptor, params, locals: [], body };
     }
 
     lowerFunction(fn: HirFunction): LirFunction {
