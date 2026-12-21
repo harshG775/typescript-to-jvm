@@ -36,7 +36,7 @@ pnpm typecheck        # typecheck your app (src/)
 pnpm build            # src/main.ts -> build/classes/Main.class
 pnpm apk              # src/main.ts -> build/app.apk (needs ANDROID_HOME)
 pnpm install:device   # same, then adb install
-pnpm test:compiler    # compiler tests (94)
+pnpm test:compiler    # compiler tests (96)
 pnpm lint             # oxlint (config: .oxlintrc.json); lint:fix applies safe fixes
 pnpm format           # oxfmt (config: .oxfmtrc.json); format:check only verifies
 pnpm check            # lint + format:check + both typechecks
@@ -111,7 +111,8 @@ The CLI is a `.ts` file run directly by Node. That works here because the worksp
 - [x] Overriding Java methods that take int/float/long parameters (`onKeyDown(int, KeyEvent)`): declare them with `number`; the compiler adds a bridge method with the Java signature
 - [x] Template strings, `+=` `-=` `*=` `/=` `%=`, `++`/`--`, `for (init; cond; step)` loops, default parameters (literal defaults, filled in at the call site)
 - [x] Kotlin-style properties on existing classes: `tv.text = 'x'` calls `setText`, `view.visibility` calls `getVisibility()`, `t.isDaemon` maps to `isDaemon()`/`setDaemon`. A property with only a setter is write-only
-- [ ] Interfaces (`implements`), listeners, arrays, `switch`, `break`/`continue`
+- [x] `break` and `continue` in `while`/`for` loops (`continue` in a `for` loop runs its step first; leaving a `try` with `break`/`continue` runs its `finally`). Labeled `break`/`continue` are errors
+- [ ] Interfaces (`implements`), listeners, arrays, `switch`
 - [ ] Generics, closures, async
 
 ### Phase 7: Tooling

@@ -58,7 +58,10 @@ export type LirStmt =
     | { k: 'putfield'; owner: string; name: string; desc: Desc; object: LirExpr; value: LirExpr }
     | { k: 'expr'; expr: LirExpr } // value (if any) is popped
     | { k: 'if'; cond: LirExpr; then: LirStmt; else_: LirStmt | null }
-    | { k: 'while'; cond: LirExpr; body: LirStmt }
+    /** `continue` jumps to `step` when there is one, otherwise to the condition. */
+    | { k: 'while'; cond: LirExpr; body: LirStmt; step?: LirStmt }
+    | { k: 'break' }
+    | { k: 'continue' }
     | { k: 'return'; value: LirExpr | null }
     | { k: 'throw'; expr: LirExpr } // expr is a Throwable
     | {

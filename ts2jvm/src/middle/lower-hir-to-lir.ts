@@ -166,7 +166,15 @@ class Lowerer {
                     else_: s.else_ ? this.stmt(s.else_) : null,
                 };
             case 'while':
-                return { k: 'while', cond: this.expr(s.cond), body: this.stmt(s.body) };
+                return {
+                    k: 'while',
+                    cond: this.expr(s.cond),
+                    body: this.stmt(s.body),
+                    ...(s.step ? { step: this.stmt(s.step) } : {}),
+                };
+            case 'break':
+            case 'continue':
+                return { k: s.k };
             case 'return':
                 return {
                     k: 'return',

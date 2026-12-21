@@ -130,6 +130,8 @@ class FunctionGen {
     private readonly usage: { numToString: boolean };
     /** Only tries that have a `finally`; innermost last. */
     private finallyStack: TryCtx[] = [];
+    /** Enclosing loops, innermost last. `finallyDepth` is `finallyStack.length` where the loop starts. */
+    private loops: { breakTo: Label; continueTo: Label; finallyDepth: number }[] = [];
     /** Next free local slot for compiler temporaries, past every slot the HIR assigned. */
     private nextTemp: number;
 
@@ -196,11 +198,26 @@ class FunctionGen {
             case 'while': {
                 const top = c.newLabel();
                 const end = c.newLabel();
+                const next = s.step ? c.newLabel() : top;
                 c.place(top);
                 this.jumpIf(s.cond, false, end);
+                this.loops.push({ breakTo: end, continueTo: next, finallyDepth: this.finallyStack.length });
                 this.stmt(s.body);
+                this.loops.pop();
+                if (s.step) {
+                    // Only reachable if the body falls through or something `continue`d.
+                    c.place(next);
+                    if (c.isReachable) this.stmt(s.step);
+                }
                 if (c.isReachable) c.jump('goto', top);
                 c.place(end);
+                return;
+            }
+            case 'break':
+            case 'continue': {
+                const loop = this.loops[this.loops.length - 1];
+                if (!loop) throw new Error(`'${s.k}' outside a loop`);
+                this.leaveTo(s.k === 'break' ? loop.breakTo : loop.continueTo, loop.finallyDepth);
                 return;
             }
             case 'return':
@@ -254,6 +271,25 @@ class FunctionGen {
             ret();
         }
         for (const ctx of saved) this.openRange(ctx);
+    }
+
+    /**
+     * `break`/`continue`: run the `finally` of every try entered since the loop started (innermost first, with
+     * those tries' protected ranges closed meanwhile, as in `return_`), then jump.
+     */
+    private leaveTo(target: Label, finallyDepth: number): void {
+        const c = this.c;
+        const saved = this.finallyStack;
+        const crossed = saved.slice(finallyDepth);
+        for (let i = crossed.length - 1; i >= 0; i--) {
+            const ctx = crossed[i]!;
+            this.closeRange(ctx);
+            this.finallyStack = saved.slice(0, finallyDepth + i);
+            this.stmt(ctx.finally_!);
+        }
+        this.finallyStack = saved;
+        if (c.isReachable) c.jump('goto', target);
+        for (const ctx of crossed) this.openRange(ctx);
     }
 
     private openRange(ctx: TryCtx): void {

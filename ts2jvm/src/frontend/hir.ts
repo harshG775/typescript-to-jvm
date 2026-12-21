@@ -87,7 +87,10 @@ export type HirStmt =
     | { k: 'var-decl'; name: string; slot: number; type: ValueType; init: HirExpr | null }
     | { k: 'expr'; expr: HirExpr }
     | { k: 'if'; cond: HirExpr; then: HirStmt; else_: HirStmt | null }
-    | { k: 'while'; cond: HirExpr; body: HirStmt }
+    /** `step` runs after the body and is where `continue` jumps to (the increment of a `for` loop). */
+    | { k: 'while'; cond: HirExpr; body: HirStmt; step?: HirStmt }
+    | { k: 'break' }
+    | { k: 'continue' }
     | { k: 'return'; expr: HirExpr | null }
     | { k: 'throw'; expr: HirExpr }
     | {

@@ -495,7 +495,7 @@ describe('HIR front end: everyday syntax', () => {
             k: 'block',
             stmts: [
                 { k: 'var-decl', name: 'i' },
-                { k: 'while', body: { k: 'block', stmts: [{ k: 'block' }, { k: 'expr', expr: { k: 'assign' } }] } },
+                { k: 'while', body: { k: 'block' }, step: { k: 'expr', expr: { k: 'assign' } } },
             ],
         });
     });

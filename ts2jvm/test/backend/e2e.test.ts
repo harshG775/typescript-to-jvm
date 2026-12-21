@@ -326,6 +326,72 @@ describe('everyday syntax', () => {
     });
 });
 
+describe('break and continue', () => {
+    it('work in while and for loops, nested loops, and run finally blocks they leave', () => {
+        const ts = `
+            function firstOver(limit: number): number {
+                let i = 0;
+                while (true) { i++; if (i * i > limit) { break; } }
+                return i;
+            }
+            function sumOdd(n: number): number {
+                let s = 0;
+                for (let i = 1; i <= n; i++) { if (i % 2 == 0) { continue; } s += i; }
+                return s;
+            }
+            function whileSkip(n: number): number {
+                let i = 0; let s = 0;
+                while (i < n) { i++; if (i == 3) { continue; } s += i; }
+                return s;
+            }
+            function inner(): number {
+                let c = 0;
+                for (let i = 0; i < 3; i++) {
+                    for (let j = 0; j < 10; j++) { if (j == 2) { break; } c += 1; }
+                    c += 100;
+                }
+                return c;
+            }
+            function allContinue(): number {
+                let n = 0;
+                for (let i = 0; i < 4; i++) { n += 1; continue; }
+                return n;
+            }
+            function viaFinally(): string {
+                let log = '';
+                for (let i = 0; i < 4; i++) {
+                    try {
+                        if (i == 1) { continue; }
+                        if (i == 3) { break; }
+                        log += 'b' + i;
+                    } finally {
+                        log += 'f' + i;
+                    }
+                }
+                return log;
+            }
+        `;
+        const java = `
+            System.out.println(Main.firstOver(50));
+            System.out.println(Main.sumOdd(10));
+            System.out.println(Main.whileSkip(5));
+            System.out.println(Main.inner());
+            System.out.println(Main.allContinue());
+            System.out.println(Main.viaFinally());
+        `;
+        expect(run(ts, java)).toEqual(['8.0', '25.0', '12.0', '306.0', '4.0', 'b0f0f1b2f2f3']);
+    });
+
+    it('are errors outside a loop or with a label', () => {
+        expect(() => compileSourceToClasses('function f(): void { break; }', { fileName: 'test.ts' })).toThrow();
+        expect(() =>
+            compileSourceToClasses('function f(): void { outer: while (true) { break outer; } }', {
+                fileName: 'test.ts',
+            }),
+        ).toThrow();
+    });
+});
+
 describe('overriding Java methods that take or return int/long', () => {
     it('a bridge with the Java signature calls the TS method, converting both ways', () => {
         const ts = `

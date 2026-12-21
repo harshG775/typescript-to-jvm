@@ -88,6 +88,8 @@ interface FnCtx {
     scopes: Map<string, VarInfo>[];
     nextSlot: number;
     locals: HirLocal[];
+    /** How many loops enclose the statement being lowered; `break`/`continue` need at least one. */
+    loopDepth: number;
     returnType: ValueType;
     /** JVM internal name of the enclosing class inside methods and constructors, else null. */
     thisClass: string | null;
@@ -510,7 +512,14 @@ class Lowerer {
         sig: ClassSig,
     ): { ctor: HirFunction; superCall: HirClass['superCall'] } {
         const self: ValueType = { kind: 'object', className: sig.internal };
-        this.fn = { scopes: [new Map()], nextSlot: 1, locals: [], returnType: VOID, thisClass: sig.internal };
+        this.fn = {
+            scopes: [new Map()],
+            nextSlot: 1,
+            locals: [],
+            loopDepth: 0,
+            returnType: VOID,
+            thisClass: sig.internal,
+        };
 
         const inits: HirStmt[] = [];
         for (const m of cls.members) {
@@ -582,6 +591,7 @@ class Lowerer {
             scopes: [new Map()],
             nextSlot: thisClass ? 1 : 0,
             locals: [],
+            loopDepth: 0,
             returnType: sig.returnType,
             thisClass,
         };
@@ -825,7 +835,14 @@ class Lowerer {
             };
         }
         if (ts.isWhileStatement(node)) {
-            return { k: 'while', cond: this.lowerCondition(node.expression), body: this.lowerStmt(node.statement) };
+            const cond = this.lowerCondition(node.expression);
+            return { k: 'while', cond, body: this.inLoop(() => this.lowerStmt(node.statement)) };
+        }
+        if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) {
+            if (node.label) errorAtNode(node.label, 'labeled break/continue is not supported');
+            if (this.fn.loopDepth === 0)
+                errorAtNode(node, `'${ts.isBreakStatement(node) ? 'break' : 'continue'}' outside a loop`);
+            return { k: ts.isBreakStatement(node) ? 'break' : 'continue' };
         }
         if (ts.isReturnStatement(node)) return this.lowerReturn(node);
         if (ts.isThrowStatement(node)) {
@@ -879,9 +896,18 @@ class Lowerer {
         return { k: 'var-decl', name: decl.name.text, slot, type, init };
     }
 
+    private inLoop<T>(body: () => T): T {
+        this.fn.loopDepth++;
+        try {
+            return body();
+        } finally {
+            this.fn.loopDepth--;
+        }
+    }
+
     /**
-     * `for (init; cond; step) body` becomes `{ init; while (cond) { body; step } }`. There is no `continue` yet,
-     * so the step can safely sit at the end of the body.
+     * `for (init; cond; step) body` becomes `{ init; while (cond) body; step }`: the step is kept apart from the
+     * body so `continue` can jump to it.
      */
     private lowerFor(node: ts.ForStatement): HirStmt {
         return this.withScope(() => {
@@ -895,11 +921,11 @@ class Lowerer {
                 stmts.push({ k: 'expr', expr: this.lowerDiscarded(init) });
             }
             const cond: HirExpr = node.condition ? this.lowerCondition(node.condition) : { k: 'bool', value: true };
-            const body = this.lowerStmt(node.statement);
-            const step: HirStmt[] = node.incrementor
-                ? [{ k: 'expr', expr: this.lowerDiscarded(node.incrementor) }]
-                : [];
-            stmts.push({ k: 'while', cond, body: { k: 'block', stmts: [body, ...step] } });
+            const body = this.inLoop(() => this.lowerStmt(node.statement));
+            const step: HirStmt | undefined = node.incrementor
+                ? { k: 'expr', expr: this.lowerDiscarded(node.incrementor) }
+                : undefined;
+            stmts.push({ k: 'while', cond, body, ...(step ? { step } : {}) });
             return { k: 'block', stmts };
         });
     }
